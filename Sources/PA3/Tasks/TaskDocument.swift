@@ -63,6 +63,7 @@ struct TaskSnapshot: Sendable {
     var categories: [TaskCategory]
     var projects: [TaskProject]
     var tasks: [PersonalTask]
+    var noteReadWarnings: [String] = []
 }
 
 /// Derived values only. The original document is always the source of truth.

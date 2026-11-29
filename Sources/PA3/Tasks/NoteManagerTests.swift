@@ -8,7 +8,12 @@ func runNoteStorageTests() async -> [String] {
 
     let files = FileManager.default
     let root = files.temporaryDirectory.appendingPathComponent("pa3-notes-storage-\(UUID().uuidString)", isDirectory: true)
-    defer { try? files.removeItem(at: root) }
+    let suite = root.lastPathComponent
+    let preferences = UserDefaults(suiteName: suite)!
+    defer {
+        try? files.removeItem(at: root)
+        preferences.removePersistentDomain(forName: suite)
+    }
 
     do {
         let store = NoteDirectoryStore(rootURL: root)
@@ -31,6 +36,53 @@ func runNoteStorageTests() async -> [String] {
         let empty = try await store.addProject(name: "Empty", categoryID: "Work", parentID: nil)
         try await store.deleteEmptyProject(empty)
         check(!files.fileExists(atPath: root.appendingPathComponent(empty).path), "truly empty project is deleted")
+
+        let personal = try await store.addProject(name: "Reading", categoryID: "Personal", parentID: nil)
+        let work = try await store.addProject(name: "Writing", categoryID: "Work", parentID: nil)
+        let unreadableID = "\(personal)/z-unreadable.md"
+        let pendingID = "\(personal)/z-pending.md"
+        let unreadableURL = root.appendingPathComponent(unreadableID)
+        let pendingURL = root.appendingPathComponent(pendingID)
+        let placeholderURL = pendingURL.deletingLastPathComponent().appendingPathComponent(".z-pending.md.icloud")
+        let invalidUTF8 = Data([0xFF])
+        try invalidUTF8.write(to: unreadableURL)
+        try Data().write(to: placeholderURL)
+        let personalNote = try await store.addTask(projectID: personal, body: "# Reading")
+        let workNote = try await store.addTask(projectID: work, body: "# Writing")
+
+        let controller = DictationController(transcriber: TranscriberService(), preferences: preferences)
+        let model = TaskManagerModel(kind: .notes, dictation: controller, store: store, preferences: preferences)
+        await model.open()
+        check(model.loaded && model.errorMessage.isEmpty && Set(model.tasks.map(\.id)) == [personalNote, workNote],
+              "open loads readable notes in the affected project and other sections")
+        check(model.noteReadWarnings.count == 2
+              && model.noteReadWarnings.contains { $0.hasPrefix(unreadableID + "\n") }
+              && model.noteReadWarnings.contains { $0.hasPrefix(pendingID + "\n") },
+              "open reports each unavailable note by relative path: \(model.noteReadWarnings)")
+        check((try? Data(contentsOf: unreadableURL)) == invalidUTF8 && files.fileExists(atPath: placeholderURL.path),
+              "scanning preserves the unreadable file and iCloud placeholder")
+
+        model.selectProject(work)
+        model.addTask()
+        for _ in 0..<200 where model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        check(model.selectedTask?.id != workNote && model.selectedTask?.body == TaskManagerModel.newDocumentTemplate
+              && model.editorMode == .insert && model.errorMessage.isEmpty,
+              "a new note is selected and opens for editing while other notes are unavailable")
+        model.edit("# New readable note")
+        model.changeEditorMode(.normal)
+        let saved = await model.flush()
+        let reloaded = try await store.load()
+        check(saved && reloaded.tasks.contains { $0.id == model.selectedTaskID && $0.body == "# New readable note" }
+              && model.noteReadWarnings.count == 2,
+              "saving a healthy note succeeds and preserves the read warnings")
+
+        try Data("# Recovered".utf8).write(to: unreadableURL)
+        try files.moveItem(at: placeholderURL, to: pendingURL)
+        try Data("# Downloaded".utf8).write(to: pendingURL)
+        await model.refresh()
+        check(model.noteReadWarnings.isEmpty && model.tasks.contains { $0.id == unreadableID && $0.body == "# Recovered" }
+              && model.tasks.contains { $0.id == pendingID && $0.body == "# Downloaded" },
+              "refresh restores recovered notes and clears their warnings")
     } catch {
         failures.append("notes storage: unexpected error: \(error)")
     }
@@ -221,14 +273,6 @@ func runNoteManagerTests() async -> [String] {
         let reopened = try await store.open()
         check(reopened.categories.map(\.name) == ["Private", "Work"],
               "reopening does not re-create renamed default sections")
-
-        // iCloud placeholder for a note file reports downloading instead of silently ignoring/overwriting.
-        let placeholderDir = root.appendingPathComponent("Private/Onboarding", isDirectory: true)
-        try Data().write(to: placeholderDir.appendingPathComponent(".2026-11-27T00-00-00.md.icloud"))
-        do {
-            _ = try await store.load()
-            check(false, "iCloud note placeholder triggers downloading error")
-        } catch TaskStoreError.downloading {} catch { check(false, "iCloud placeholder throws TaskStoreError.downloading") }
 
         // Missing iCloud Drive error check.
         let missingHome = root.appendingPathComponent("no-icloud-home")

@@ -22,6 +22,7 @@ final class TaskManagerModel: ObservableObject {
     @Published private(set) var loaded = false
     @Published private(set) var storageStatus = ""
     @Published private(set) var errorMessage = ""
+    @Published private(set) var noteReadWarnings: [String] = []
     @Published private(set) var conflict = false
     @Published var showCompleted = false
     @Published var search = ""
@@ -343,6 +344,7 @@ final class TaskManagerModel: ObservableObject {
         categories = snapshot.categories
         projects = snapshot.projects
         tasks = snapshot.tasks
+        if noteReadWarnings != snapshot.noteReadWarnings { noteReadWarnings = snapshot.noteReadWarnings }
         if !projects.contains(where: { $0.id == selectedProjectID }) { selectedProjectID = projects.first?.id }
         if !tasks.contains(where: { $0.id == selectedTaskID && $0.projectID == selectedProjectID }) {
             selectedTaskID = defaultTaskID(for: selectedProjectID)

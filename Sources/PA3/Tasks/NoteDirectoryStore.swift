@@ -239,38 +239,40 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
             throw TaskStoreError.message("The notes folder is unavailable.")
         }
         let sectionURLs = try visibleSubdirectories(in: rootURL)
-        var categories: [TaskCategory] = []
-        var projects: [TaskProject] = []
-        var notes: [PersonalTask] = []
+        var snapshot = TaskSnapshot(categories: [], projects: [], tasks: [])
 
         for sectionURL in sectionURLs {
             let sectionName = sectionURL.lastPathComponent
-            categories.append(TaskCategory(id: sectionName, name: sectionName))
+            snapshot.categories.append(TaskCategory(id: sectionName, name: sectionName))
             let topProjects = try visibleSubdirectories(in: sectionURL)
             for projectURL in topProjects {
-                try collectProjectTree(at: projectURL, categoryID: sectionName, parentID: nil,
-                                       projects: &projects, notes: &notes)
+                try collectProjectTree(at: projectURL, categoryID: sectionName, parentID: nil, snapshot: &snapshot)
             }
         }
-        return TaskSnapshot(categories: categories, projects: projects, tasks: notes)
+        return snapshot
     }
 
     private func collectProjectTree(at directoryURL: URL, categoryID: String, parentID: String?,
-                                    projects: inout [TaskProject], notes: inout [PersonalTask]) throws {
+                                    snapshot: inout TaskSnapshot) throws {
         let projectID = relativePath(of: directoryURL)
-        projects.append(TaskProject(id: projectID, parentID: parentID, categoryID: categoryID, name: directoryURL.lastPathComponent))
+        snapshot.projects.append(TaskProject(id: projectID, parentID: parentID, categoryID: categoryID, name: directoryURL.lastPathComponent))
 
         let entries = try noteEntries(in: directoryURL)
         for fileURL in entries {
-            let noteID = relativePath(of: fileURL)
-            let body = try readCoordinated(from: fileURL)
-            notes.append(PersonalTask(id: noteID, projectID: projectID, body: body))
+            let noteID = "\(projectID)/\(fileURL.lastPathComponent)"
+            do {
+                let body = try readCoordinated(from: fileURL)
+                snapshot.tasks.append(PersonalTask(id: noteID, projectID: projectID, body: body))
+            } catch TaskStoreError.downloading {
+                snapshot.noteReadWarnings.append("\(noteID)\nDownloading from iCloud…")
+            } catch {
+                snapshot.noteReadWarnings.append("\(noteID)\n\(error.localizedDescription)")
+            }
         }
 
         let subprojects = try visibleSubdirectories(in: directoryURL)
         for childURL in subprojects {
-            try collectProjectTree(at: childURL, categoryID: categoryID, parentID: projectID,
-                                   projects: &projects, notes: &notes)
+            try collectProjectTree(at: childURL, categoryID: categoryID, parentID: projectID, snapshot: &snapshot)
         }
     }
 
@@ -289,25 +291,27 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
     private func noteEntries(in directory: URL) throws -> [URL] {
         let items = try FileManager.default.contentsOfDirectory(
             at: directory,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey],
             options: []
         )
-        var files: [URL] = []
+        var files: [String: URL] = [:]
         for item in items {
             let name = item.lastPathComponent
-            if name.hasPrefix("."), name.hasSuffix(".md.icloud") {
-                let realName = String(name.dropFirst().dropLast(".icloud".count))
-                let realURL = directory.appendingPathComponent(realName)
-                try? FileManager.default.startDownloadingUbiquitousItem(at: realURL)
-                throw TaskStoreError.downloading
+            if name.hasPrefix("."), item.pathExtension == "icloud" {
+                let realName = String(item.deletingPathExtension().lastPathComponent.dropFirst())
+                let realURL = directory.appendingPathComponent(realName, isDirectory: false)
+                if !realName.hasPrefix("."), realURL.pathExtension.lowercased() == "md" {
+                    files[realName] = files[realName] ?? realURL
+                }
+                continue
             }
             guard !name.hasPrefix("."), item.pathExtension.lowercased() == "md" else { continue }
             let values = try? item.resourceValues(forKeys: [.isDirectoryKey])
             guard values?.isDirectory != true else { continue }
-            files.append(item)
+            files[name] = item
         }
         // Sort newest timestamp first (reverse chronological for YYYY-MM-DDTHH-MM-SS.md).
-        return files.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
+        return files.values.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
     }
 
     // MARK: - Path & Validation Helpers

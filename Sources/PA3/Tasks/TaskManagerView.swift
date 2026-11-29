@@ -46,6 +46,7 @@ struct TaskManagerView: View {
     @State private var newProjectName = ""
     @State private var showingDelete = false
     @State private var showingDiscard = false
+    @State private var showingNoteReadWarnings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -70,6 +71,7 @@ struct TaskManagerView: View {
                 Text(model.storageStatus).lineLimit(1).help(model.storageStatus)
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
+                if !model.noteReadWarnings.isEmpty { noteReadWarningsButton }
                 Button(model.kind.showStorageButtonTitle) {
                     model.revealStorageInFinder()
                 }.buttonStyle(.plain).disabled(model.databaseURL == nil)
@@ -377,6 +379,27 @@ struct TaskManagerView: View {
                     ContentUnavailableView("Select a \(model.kind.itemSingular)", systemImage: "text.alignleft", description: Text(subtitle))
                 }
             }
+        }
+    }
+
+    private var noteReadWarningsButton: some View {
+        let count = model.noteReadWarnings.count
+        return Button {
+            showingNoteReadWarnings = true
+        } label: {
+            Label(count == 1 ? "1 note unavailable" : "\(count) notes unavailable", systemImage: "exclamationmark.triangle")
+        }
+        .popover(isPresented: $showingNoteReadWarnings) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(model.noteReadWarnings, id: \.self) { warning in
+                        Text(warning).textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: 360, height: 140)
+            .padding(12)
         }
     }
 
