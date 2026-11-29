@@ -250,8 +250,6 @@ enum TaskMarkdownHighlighter {
         let text = textView.string
         let source = text as NSString
         let full = NSRange(location: 0, length: source.length)
-        let newline = source.rangeOfCharacter(from: .newlines)
-        let subjectLength = newline.location == NSNotFound ? source.length : newline.location
 
         let regular = NSFont.monospacedSystemFont(ofSize: 16, weight: .regular)
         let bold = NSFont.monospacedSystemFont(ofSize: 16, weight: .bold)
@@ -283,9 +281,6 @@ enum TaskMarkdownHighlighter {
                 .foregroundColor: PaperTheme.ink,
                 .paragraphStyle: paragraph
             ], range: full)
-            if subjectLength > 0 {
-                storage.addAttribute(.font, value: bold, range: NSRange(location: 0, length: subjectLength))
-            }
 
             // Layer 1: block and structural tokens.
             for token in tokens {
@@ -397,9 +392,8 @@ enum TaskMarkdownHighlighter {
 
         if registering { history?.enableUndoRegistration() }
 
-        let typingFont = textView.selectedRange().location <= subjectLength ? bold : regular
         textView.typingAttributes = [
-            .font: typingFont,
+            .font: regular,
             .foregroundColor: PaperTheme.ink,
             .paragraphStyle: paragraph
         ]

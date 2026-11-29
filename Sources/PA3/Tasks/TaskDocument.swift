@@ -24,8 +24,7 @@ struct PersonalTask: Identifiable, Equatable, Sendable {
     private(set) var subject: String
     private(set) var metadata: TaskMetadata
     var isUntitled: Bool {
-        let first = body.components(separatedBy: .newlines).first ?? ""
-        return first.trimmingCharacters(in: .whitespaces).isEmpty
+        Self.strippedTitle(from: body).isEmpty
     }
 
     init(id: String, projectID: String, body: String) {
@@ -36,9 +35,27 @@ struct PersonalTask: Identifiable, Equatable, Sendable {
         self.metadata = TaskMetadata(body)
     }
 
-    private static func makeSubject(from body: String) -> String {
+    private static func strippedTitle(from body: String) -> String {
         let first = body.components(separatedBy: .newlines).first ?? ""
-        return first.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled task" : first
+        let trimmed = first.trimmingCharacters(in: .whitespaces)
+        var idx = trimmed.startIndex
+        var hashes = 0
+        while idx < trimmed.endIndex, trimmed[idx] == "#", hashes < 6 {
+            idx = trimmed.index(after: idx)
+            hashes += 1
+        }
+        if hashes > 0 {
+            if idx == trimmed.endIndex { return "" }
+            if trimmed[idx] == " " || trimmed[idx] == "\t" {
+                return String(trimmed[idx...]).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return trimmed
+    }
+
+    private static func makeSubject(from body: String) -> String {
+        let title = Self.strippedTitle(from: body)
+        return title.isEmpty ? "Untitled task" : title
     }
 }
 

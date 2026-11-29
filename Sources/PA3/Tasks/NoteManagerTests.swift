@@ -141,6 +141,34 @@ func runNoteManagerTests() async -> [String] {
               "fuzzy search filters notes in memory with zero disk reloads")
         model.cancelTaskSearch()
 
+        // Search releases AppKit's field editor on the next focus update.
+        func notesListHasFocus() -> Bool {
+            (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.tasks"
+        }
+        for _ in 0..<200 where !notesListHasFocus() { try await Task.sleep(for: .milliseconds(10)) }
+        guard notesListHasFocus() else { return failures + ["notes: cancelling search restores the notes pane's focus"] }
+
+        let newNoteEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, characters: "n",
+                                            charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)!
+        guard window.handleTaskKey(newNoteEvent) else { return failures + ["notes: n creates a note from the notes pane"] }
+        for _ in 0..<200 where model.busy || model.editor?.isEditable != true
+            || model.editor?.mode != .insert || window.firstResponder !== model.editor {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard let editor = model.editor, window.firstResponder === editor, editor.isEditable, editor.mode == .insert,
+              model.editorMode == .insert, model.draft == "# ", model.selectedTask?.isUntitled == true,
+              editor.selectedRange() == NSRange(location: 2, length: 0),
+              let undoManager = editor.undoManager, undoManager.groupingLevel > 0 else {
+            return failures + ["notes: new note starts with '# ' and caret at end in Insert mode"]
+        }
+        editor.insertText("Design Doc", replacementRange: editor.selectedRange())
+        model.escapeDescription()
+        _ = await model.flush()
+        check(model.selectedTask?.body == "# Design Doc" && model.selectedTask?.subject == "Design Doc"
+              && model.selectedTask?.isUntitled == false,
+              "note list displays title with leading '# ' removed")
+
         // Renaming a section remaps selected project & note paths seamlessly.
         model.renameCategory("Personal", name: "Private")
         for _ in 0..<200 where model.busy { try? await Task.sleep(for: .milliseconds(10)) }

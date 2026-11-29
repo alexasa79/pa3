@@ -527,6 +527,8 @@ final class TaskManagerModel: ObservableObject {
         collapsedCategories = Set(collapsedCategories.map(remap))
     }
 
+    static let newDocumentTemplate = "# "
+
     func addTask() {
         guard let project = selectedProjectID else { return }
         perform(after: { [self] in
@@ -535,7 +537,11 @@ final class TaskManagerModel: ObservableObject {
             search = ""
             editorMode = .insert
             activatePane(.description)
-        }) { [self] store in selectedTaskID = try await store.addTask(projectID: project, body: "") }
+            if let editor, editor.string == draft {
+                let end = (draft as NSString).length
+                editor.setSelectedRange(NSRange(location: end, length: 0))
+            }
+        }) { [self] store in selectedTaskID = try await store.addTask(projectID: project, body: Self.newDocumentTemplate) }
     }
 
     func deleteTask() {

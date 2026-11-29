@@ -133,19 +133,25 @@ func runMarkdownHighlighterTests() -> [String] {
     editor.isRichText = false
     editor.allowsUndo = true
     editor.highlightTaskTags = true
-    let initial = "Subject line\nBody with `code` and #due:2026-12-01"
+    let initial = "# Heading line\nBody with `code` and #due:2026-12-01"
     editor.display(documentID: "md-editor", body: initial)
     let storage = editor.textStorage!
     let codeLoc = (initial as NSString).range(of: "code").location
     let tagLoc = (initial as NSString).range(of: "#due:2026-12-01").location
-    let subjectFont = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
-    check(subjectFont.map { NSFontManager.shared.traits(of: $0).contains(.boldFontMask) } == true,
-          "editor keeps line 1 subject bold")
+    let headingFont = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+    check(headingFont.map { NSFontManager.shared.traits(of: $0).contains(.boldFontMask) } == true,
+          "editor renders Markdown # heading line in bold")
     check(storage.attribute(.backgroundColor, at: codeLoc, effectiveRange: nil) != nil,
           "editor applies subtle background to inline code")
     check(storage.attribute(.backgroundColor, at: tagLoc, effectiveRange: nil) != nil,
           "editor applies subtle background to valid task tag")
     check(editor.undoManager?.canUndo == false, "initial highlighting adds no undo step")
+
+    // Plain first line without # is NOT forced bold (pure Markdown by default).
+    editor.display(documentID: "md-plain-first", body: "Plain first line\nSecond line")
+    let plainFirstFont = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+    check(plainFirstFont.map { !NSFontManager.shared.traits(of: $0).contains(.boldFontMask) } == true,
+          "plain first line without # renders regular weight as pure Markdown")
 
     // Removing syntax clears stale attributes cleanly.
     editor.display(documentID: "md-editor", body: "Subject line\nBody with code and plain")

@@ -932,21 +932,23 @@ private func runTaskNavigationTests() async -> [String] {
         defer { modeSubscription.cancel() }
         press("n"); await settle()
         check(model.tasks.count == initialCount + 1 && model.activePane == .description && model.editorMode == .insert
-              && window.firstResponder === model.editor && model.editor?.mode == .insert, "n in tasks opens a new description in Insert mode (pane: \(model.activePane), mode: \(model.editorMode), responder: \(String(describing: window.firstResponder)), editor: \(String(describing: model.editor)))")
+              && window.firstResponder === model.editor && model.editor?.mode == .insert
+              && model.draft == "# " && model.editor?.selectedRange() == NSRange(location: 2, length: 0),
+              "n in tasks opens a new description pre-filled with '# ' and caret at end in Insert mode (pane: \(model.activePane), mode: \(model.editorMode), draft: \(model.draft.debugDescription), range: \(String(describing: model.editor?.selectedRange())))")
         if let insertion = publishedModes.firstIndex(of: .insert) {
             check(publishedModes[insertion...].allSatisfy { $0 == .insert }, "rendering a new task never publishes a spurious Normal indicator")
         } else { check(false, "new task publishes Insert mode") }
         window.sendEvent(event("q", code: 12))
         window.sendEvent(event("Q", code: 12, flags: .shift))
         await settle()
-        check(window.isVisible && model.draft == "qQ" && model.editorMode == .insert && model.editor?.mode == .insert,
-              "q and Q insert literal text without closing or changing the Insert indicator")
+        check(window.isVisible && model.draft == "# qQ" && model.editorMode == .insert && model.editor?.mode == .insert,
+              "q and Q insert literal text after '# ' without closing or changing the Insert indicator")
         window.sendEvent(event("?", code: 44, flags: .shift)); await settle()
-        check(model.draft == "qQ?" && !model.showingShortcutHelp && model.editorMode == .insert,
+        check(model.draft == "# qQ?" && !model.showingShortcutHelp && model.editorMode == .insert,
               "? inserts literal punctuation in Insert mode")
         try await Task.sleep(for: .milliseconds(450))
         window.sendEvent(event("s", code: 1, flags: .command)); await settle()
-        check(try await store.load().tasks.first { $0.id == model.selectedTaskID }?.body == "",
+        check(try await store.load().tasks.first { $0.id == model.selectedTaskID }?.body == "# ",
               "typing and Command-S leave the database unchanged in Insert mode")
         model.edit(""); await settle()
         press(code: 53); await settle()
@@ -1076,8 +1078,8 @@ private func runTaskModalEditorTests() -> [String] {
         guard let font = editor.textStorage?.attribute(.font, at: index, effectiveRange: nil) as? NSFont else { return false }
         return NSFontManager.shared.traits(of: font).contains(.boldFontMask)
     }
-    check(bold(at: 0) && !bold(at: (editor.string as NSString).range(of: "#due").location),
-          "only the first line renders in bold while the task remains plain text")
+    check(!bold(at: 0) && !bold(at: (editor.string as NSString).range(of: "#due").location),
+          "plain first line renders as regular Markdown text without forced subject bolding")
     editor.setSelectedRange(NSRange(location: 4, length: 0))
     press("d"); press("w")
     check(editor.string == "next\n#due:2026-11-15\n", "dw removes the whole word as in Veda")
@@ -1116,7 +1118,7 @@ private func runTaskModalEditorTests() -> [String] {
     check(editor.string == "Pasted subject\n\n  Preserve spacing.\n#due:2026-11-15", "Command-V pastes exact multiline text without an application menu")
     press("u")
     check(editor.string == original, "native clipboard paste participates in modal undo")
-    let passage = "Title\nBefore HERE after\n#due:2026-11-15"
+    let passage = "# Title\nBefore HERE after\n#due:2026-11-15"
     let spoken = "שלום 👨‍👩‍👧‍👦"
     let replacement = TaskDictationInsertion(text: passage, selection: (passage as NSString).range(of: "HERE")).result(for: spoken)
     editor.display(documentID: "dictation-middle", body: passage)
@@ -1128,14 +1130,28 @@ private func runTaskModalEditorTests() -> [String] {
     editor.isEditable = true
     press("u")
     check(editor.string == passage && bold(at: 0) && !bold(at: (passage as NSString).range(of: "#due").location),
-          "dictation undo restores exact plain text and derived subject styling")
-    editor.display(documentID: "subject-style", body: "Subject")
+          "dictation undo restores exact plain text and Markdown heading styling")
+    editor.display(documentID: "subject-style", body: "# Subject")
     editor.setMode(.insert)
-    editor.insertText("\nBody", replacementRange: NSRange(location: 7, length: 0))
-    check(editor.string == "Subject\nBody" && bold(at: 0) && !bold(at: 8),
-          "typing a newline stops bold subject formatting from leaking into the body")
+    editor.insertText("\nBody", replacementRange: NSRange(location: 9, length: 0))
+    check(editor.string == "# Subject\nBody" && bold(at: 0) && !bold(at: 10),
+          "typing a newline stops Markdown heading bold from leaking into the body")
     press("", code: 53); press("u")
-    check(editor.string == "Subject" && bold(at: 0), "subject styling does not add a separate undo step")
+    check(editor.string == "# Subject" && bold(at: 0), "Markdown heading styling does not add a separate undo step")
+
+    // List title strips leading Markdown # heading prefixes while preserving plain titles and tags.
+    check(PersonalTask(id: "t1", projectID: "p", body: "# Buy milk\nDetails").subject == "Buy milk",
+          "list title strips leading '# ' prefix")
+    check(PersonalTask(id: "t2", projectID: "p", body: "### Deep title").subject == "Deep title",
+          "list title strips multi-hash heading prefix")
+    check(PersonalTask(id: "t3", projectID: "p", body: "# ").isUntitled
+          && PersonalTask(id: "t3", projectID: "p", body: "# ").subject == "Untitled task",
+          "bare '# ' template is treated as untitled")
+    check(PersonalTask(id: "t4", projectID: "p", body: "#done").subject == "#done"
+          && !PersonalTask(id: "t4", projectID: "p", body: "#done").isUntitled,
+          "non-heading #tag on first line is preserved literally")
+    check(PersonalTask(id: "t5", projectID: "p", body: "Plain legacy task").subject == "Plain legacy task",
+          "plain first line without # stays intact")
     let lineDeletions: [(name: String, body: String, point: Int, count: Int, result: String, cursor: Int)] = [
         ("middle", "Title\nAbove\nDelete\nBelow", 14, 1, "Title\nAbove\nBelow", 12),
         ("last", "Title\nAbove\nDelete", 14, 1, "Title\nAbove", 6),

@@ -47,10 +47,14 @@ struct TaskEditorView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let editor = scroll.documentView as? TaskModalTextView else { return }
         let desiredMode = model.editorMode
-        if model.editorMode != .dictation { editor.display(documentID: model.selectedTaskID, body: model.draft) }
+        let changed = model.editorMode != .dictation && editor.display(documentID: model.selectedTaskID, body: model.draft)
         editor.isEditable = model.selectedTaskID != nil && !model.busy && model.editorMode != .dictation
         editor.isSelectable = model.selectedTaskID != nil
         if desiredMode != .dictation, editor.mode != desiredMode { editor.setMode(desiredMode, notify: false) }
+        if changed, desiredMode == .insert {
+            let end = (editor.string as NSString).length
+            editor.setSelectedRange(NSRange(location: end, length: 0))
+        }
     }
 }
 
@@ -102,8 +106,9 @@ final class TaskModalTextView: NSTextView {
     var highlightTaskTags = true
     override var undoManager: UndoManager? { documentID.flatMap { histories[$0] } }
 
-    func display(documentID id: String?, body: String) {
-        guard id != documentID || body != string else { return }
+    @discardableResult
+    func display(documentID id: String?, body: String) -> Bool {
+        guard id != documentID || body != string else { return false }
         let switching = id != documentID
         if let documentID { documentTexts[documentID] = string }
         // Rendering a document must not publish a mode change back into SwiftUI.
@@ -125,6 +130,7 @@ final class TaskModalTextView: NSTextView {
         if !switching || id.flatMap({ documentTexts[$0] }) != body { undoManager?.removeAllActions() }
         if let id { documentTexts[id] = body }
         setSelectedRange(NSRange(location: 0, length: 0))
+        return true
     }
 
     func setMode(_ next: TaskEditorMode, notify: Bool = true) {
