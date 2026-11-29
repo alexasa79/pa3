@@ -3,7 +3,8 @@ import AVFoundation
 import SwiftUI
 
 if CommandLine.arguments.contains("--task-manager-test") {
-    let testApp = NSApplication.shared
+    NSSetUncaughtExceptionHandler { TaskManagerTestApplication.fail($0) }
+    let testApp = TaskManagerTestApplication.shared
     testApp.setActivationPolicy(.accessory)
     Task { @MainActor in
         let failures: [String]

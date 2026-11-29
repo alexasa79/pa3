@@ -3,6 +3,19 @@ import Combine
 import CSQLite
 import SwiftUI
 
+final class TaskManagerTestApplication: NSApplication {
+    // AppKit can catch an exception after it unwinds a Swift task.
+    nonisolated override func reportException(_ exception: NSException) {
+        Self.fail(exception)
+    }
+
+    nonisolated static func fail(_ exception: NSException) {
+        fputs("Task Manager test exception: \(exception.name.rawValue): \(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n"))\n", stderr)
+        fflush(stderr)
+        _exit(3)
+    }
+}
+
 @MainActor
 func runTaskManagerTests() async -> [String] {
     var failures: [String] = []
@@ -767,6 +780,14 @@ private func runTaskNavigationTests() async -> [String] {
             }
             await settle()
         }
+        func makeCursorWindowKey() async {
+            guard !window.isKeyWindow else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            for _ in 0..<200 where !window.isKeyWindow {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         check((window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.projects", "initial native focus is the project pane")
         press("j"); await settle()
         check(model.selectedProjectID == workProject, "j selects the next visible project")
@@ -819,6 +840,7 @@ private func runTaskNavigationTests() async -> [String] {
         check(model.activePane == .description && window.firstResponder === model.editor, "Right focuses the selected description (pane: \(model.activePane), responder: \(String(describing: window.firstResponder)), editor: \(String(describing: model.editor)))")
         check(model.editor?.layoutManager?.delegate === model.editor?.textGrid
               && model.editor?.enclosingScrollView?.rulersVisible == false, "the task description uses shared grid columns for line numbers")
+        await makeCursorWindowKey()
         if let editor = model.editor, let cursor = editor.normalCursorRect {
             check(cursor.width > 5 && cursor.height > cursor.width && !editor.shouldDrawInsertionPoint,
                   "Normal uses a character-width block and disables AppKit's blinking caret")
@@ -827,12 +849,24 @@ private func runTaskNavigationTests() async -> [String] {
                 editor.cacheDisplay(in: editor.bounds, to: bitmap)
                 return bitmap.representation(using: .png, properties: [:])
             }
+            var stableRender = false
+            for _ in 0..<3 {
+                await makeCursorWindowKey()
+                guard window.isKeyWindow else { break }
+                let beforeBlink = renderedEditor()
+                try await Task.sleep(for: .milliseconds(650))
+                // Losing desktop focus legitimately hides the cursor.
+                guard window.isKeyWindow else { continue }
+                stableRender = beforeBlink != nil && renderedEditor() == beforeBlink
+                break
+            }
+            check(stableRender, "the rendered Normal cursor stays visible across a blink interval while focused")
+            await makeCursorWindowKey()
             let normal = renderedEditor()
+            let hasNormalCursor = editor.normalCursorRect != nil
             try? normal?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("pa3-task-normal-cursor.png"))
-            try? await Task.sleep(for: .milliseconds(650))
-            check(normal != nil && renderedEditor() == normal, "the rendered Normal cursor stays visible across a blink interval")
             editor.setMode(.dictation, notify: false)
-            check(renderedEditor() != normal, "the block is present in the rendered Normal editor")
+            check(hasNormalCursor && normal != nil && renderedEditor() != normal, "the block is present in the rendered Normal editor")
             editor.setMode(.normal, notify: false)
             editor.setSelectedRange(NSRange(location: 1, length: 0))
             check(editor.normalCursorRect?.minX != cursor.minX, "the block follows native cursor movement")
@@ -916,6 +950,7 @@ private func runTaskNavigationTests() async -> [String] {
               "typing and Command-S leave the database unchanged in Insert mode")
         model.edit(""); await settle()
         press(code: 53); await settle()
+        await makeCursorWindowKey()
         check(model.activePane == .description && model.editor?.normalCursorRect != nil,
               "an empty description also shows the Normal block after Escape (key: \(window.isKeyWindow), focused: \(window.firstResponder === model.editor), editable: \(model.editor?.isEditable == true), mode: \(model.editorMode))")
         window.sendEvent(event("i", code: 34))
