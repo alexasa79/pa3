@@ -209,6 +209,7 @@ func runTaskManagerTests() async -> [String] {
     failures += runTaskSearchRankingTests()
     failures += runTaskDueDateTests()
     failures += runTaskTagPrecedenceTests()
+    failures += await runNoteStorageTests()
     failures += await runTaskNavigationTests()
     failures += await runTaskListScrollingTests()
     failures += await runTaskSearchInteractionTests()

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum NoteDirectoryLocation {
@@ -138,12 +139,19 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
     func deleteEmptyProject(_ id: String) throws {
         let target = url(for: id, isDirectory: true)
         guard directoryExists(at: target) else { return }
-        let subdirs = try visibleSubdirectories(in: target)
-        let notes = try noteEntries(in: target)
-        guard subdirs.isEmpty && notes.isEmpty else {
-            throw TaskStoreError.message("Move or delete this project's notes and subprojects first.")
+        try coordinateWrite(at: target, options: .forDeleting) { coordinatedURL in
+            try coordinatedURL.withUnsafeFileSystemRepresentation { path in
+                guard let path else { throw POSIXError(.EINVAL) }
+                // rmdir checks emptiness at deletion time, including hidden entries.
+                guard Darwin.rmdir(path) != 0 else { return }
+                let failure = errno
+                if failure == ENOENT { return }
+                if failure == ENOTEMPTY || failure == EEXIST {
+                    throw TaskStoreError.message("This project folder contains files or folders. Move or remove them before deleting the project.")
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+            }
         }
-        try removeCoordinated(at: target)
     }
 
     func addTask(projectID: String, body: String = "") throws -> String {
@@ -393,12 +401,6 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
     private func createDirectoryCoordinated(at url: URL) throws {
         try coordinateWrite(at: url) { coordinatedURL in
             try FileManager.default.createDirectory(at: coordinatedURL, withIntermediateDirectories: false)
-        }
-    }
-
-    private func removeCoordinated(at url: URL) throws {
-        try coordinateWrite(at: url, options: .forDeleting) { coordinatedURL in
-            try FileManager.default.removeItem(at: coordinatedURL)
         }
     }
 

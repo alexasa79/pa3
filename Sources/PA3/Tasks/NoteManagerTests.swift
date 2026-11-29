@@ -2,6 +2,42 @@ import AppKit
 import Foundation
 
 @MainActor
+func runNoteStorageTests() async -> [String] {
+    var failures: [String] = []
+    func check(_ condition: Bool, _ name: String) { if !condition { failures.append("notes storage: " + name) } }
+
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent("pa3-notes-storage-\(UUID().uuidString)", isDirectory: true)
+    defer { try? files.removeItem(at: root) }
+
+    do {
+        let store = NoteDirectoryStore(rootURL: root)
+        _ = try await store.open()
+        let protectedEntries = ["attachment.pdf", ".draft.md", ".archive/draft.md"]
+        let contents = Data("Keep this file".utf8)
+        for (index, entry) in protectedEntries.enumerated() {
+            let id = try await store.addProject(name: "Protected \(index)", categoryID: "Work", parentID: nil)
+            let file = root.appendingPathComponent(id).appendingPathComponent(entry)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try contents.write(to: file)
+            do {
+                try await store.deleteEmptyProject(id)
+                check(false, "refuse to delete project containing \(entry)")
+            } catch TaskStoreError.message {} catch {
+                check(false, "project containing \(entry) reports that it is nonempty")
+            }
+            check((try? Data(contentsOf: file)) == contents, "project deletion preserves \(entry)")
+        }
+        let empty = try await store.addProject(name: "Empty", categoryID: "Work", parentID: nil)
+        try await store.deleteEmptyProject(empty)
+        check(!files.fileExists(atPath: root.appendingPathComponent(empty).path), "truly empty project is deleted")
+    } catch {
+        failures.append("notes storage: unexpected error: \(error)")
+    }
+    return failures
+}
+
+@MainActor
 func runNoteManagerTests() async -> [String] {
     var failures: [String] = []
     func check(_ condition: Bool, _ name: String) { if !condition { failures.append("notes: " + name) } }

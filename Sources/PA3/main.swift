@@ -12,6 +12,7 @@ if CommandLine.arguments.contains("--task-manager-test") {
         else if CommandLine.arguments.contains("--editing-only") {
             failures = runTaskEditorParityTests() + runTaskTextNavigationTests() + runTaskLineNumberTests()
         }
+        else if CommandLine.arguments.contains("--notes-storage-only") { failures = await runNoteStorageTests() }
         else { failures = await runTaskManagerTests() }
         failures.forEach { print("FAIL: " + $0) }
         print(failures.isEmpty ? "task-manager-test: ok" : "task-manager-test: failed")
