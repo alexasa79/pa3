@@ -576,6 +576,8 @@ private final class TaskPaneSplitView: NSSplitView {
 @MainActor
 final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
     let model: TaskManagerModel
+    var onClose: (() -> Void)?
+    private(set) var isPresented = false
     private var keyMonitor: Any?
     private var closing = false
 
@@ -585,9 +587,12 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = model.kind.windowTitle
         window.minSize = NSSize(width: 900, height: 480)
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName(model.kind.frameAutosaveName)
-        window.contentView = NSHostingView(rootView: TaskManagerView(model: model))
+        let hosting = NSHostingView(rootView: TaskManagerView(model: model))
+        hosting.sizingOptions = []
+        window.contentView = hosting
         super.init(window: window)
         window.model = model
         model.onFocusRequested = { [weak window] in
@@ -615,6 +620,7 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     func present() {
+        isPresented = true
         model.start()
         if keyMonitor == nil, let window = window as? TaskNavigationWindow {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
@@ -622,6 +628,9 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
                       window.isKeyWindow || window.attachedSheet?.isKeyWindow == true else { return event }
                 return window.handleTaskKey(event) ? nil : event
             }
+        }
+        if window?.isMiniaturized == true {
+            window?.deminiaturize(nil)
         }
         showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -635,14 +644,24 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func hide() {
+        isPresented = false
+        window?.orderOut(nil)
+    }
+
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
+        window.screen?.visibleFrame ?? newFrame
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !closing else { return false }
         closing = true
         Task {
             defer { closing = false }
             if await model.prepareToClose() {
-                sender.orderOut(nil)
+                hide()
                 if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+                onClose?()
             }
         }
         return false

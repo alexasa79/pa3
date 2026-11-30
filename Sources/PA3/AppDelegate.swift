@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for manager in windows {
                 let saved = await manager.model.prepareToClose()
                 if !saved {
-                    manager.present()
+                    presentManager(manager)
                     allSaved = false
                 }
             }
@@ -191,8 +191,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await self?.notesWindow?.model.finishDictation()
             }
             taskWindow = TaskManagerWindow(model: model)
+            taskWindow?.onClose = { [weak self] in self?.updateManagerActivationPolicy() }
         }
-        taskWindow?.present()
+        presentManager(taskWindow)
     }
 
     @objc private func showNotes() {
@@ -215,8 +216,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await self?.taskWindow?.model.finishDictation()
             }
             notesWindow = TaskManagerWindow(model: model)
+            notesWindow?.onClose = { [weak self] in self?.updateManagerActivationPolicy() }
         }
-        notesWindow?.present()
+        presentManager(notesWindow)
+    }
+
+    private func presentManager(_ manager: TaskManagerWindow?) {
+        guard let manager else { return }
+        NSApp.setActivationPolicy(.regular)
+        manager.present()
+    }
+
+    private func updateManagerActivationPolicy() {
+        let hasOpenManager = [taskWindow, notesWindow].contains { $0?.isPresented == true }
+        NSApp.setActivationPolicy(hasOpenManager ? .regular : .accessory)
     }
 
     private func openDictionaries(tab: Int) {
@@ -551,8 +564,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             previousApp = lastExternalApp
             previousWindow = lastExternalWindow
         }
-        taskWindow?.window?.orderOut(nil)
-        notesWindow?.window?.orderOut(nil)
+        taskWindow?.hide()
+        notesWindow?.hide()
+        updateManagerActivationPolicy()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         controller?.beginNewSession()
