@@ -53,7 +53,7 @@ struct TaskManagerView: View {
             header
             Divider()
             if model.loaded {
-                TaskPanes(projects: AnyView(projectsPane), tasks: AnyView(tasksPane), editor: AnyView(editorPane))
+                TaskPanes(model: model, projects: AnyView(projectsPane), tasks: AnyView(tasksPane), editor: AnyView(editorPane))
             } else {
                 ContentUnavailableView {
                     Label(model.kind == .tasks ? "Task database" : "Notes folder", systemImage: "icloud")
@@ -448,17 +448,19 @@ struct TaskManagerView: View {
 /// Native split views preserve the initial 25/25/50 proportions and let the
 /// user resize each pane. HSplitView otherwise distributes flexible panes equally.
 private struct TaskPanes: NSViewRepresentable {
+    let model: TaskManagerModel
     let projects: AnyView
     let tasks: AnyView
     let editor: AnyView
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeNSView(context: Context) -> NSSplitView {
         let split = TaskPaneSplitView(frame: NSRect(x: 0, y: 0, width: 1240, height: 600))
         split.isVertical = true
         split.dividerStyle = .thin
         split.delegate = context.coordinator
+        split.savedWidths = model.paneWidths
         let widths: [CGFloat] = [309.5, 309.5, 619]
         var x: CGFloat = 0
         for (index, root) in [projects, tasks, editor].enumerated() {
@@ -484,7 +486,20 @@ private struct TaskPanes: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSSplitViewDelegate {
+        let model: TaskManagerModel
         var hosts: [NSHostingView<AnyView>] = []
+
+        init(model: TaskManagerModel) { self.model = model }
+
+        func splitViewDidResizeSubviews(_ notification: Notification) {
+            guard let split = notification.object as? TaskPaneSplitView, split.positioned else { return }
+            let widths = split.arrangedSubviews.map { $0.frame.width }
+            guard widths.count == 3, widths.allSatisfy({ $0.isFinite && $0 > 0 }),
+                  abs(widths.reduce(0, +) + 2 * split.dividerThickness - split.bounds.width) < 1,
+                  model.paneWidths != widths else { return }
+            model.paneWidths = widths
+        }
+
         func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
             dividerIndex == 0 ? 180 : splitView.subviews[1].frame.minX + 200
         }
@@ -556,18 +571,32 @@ private struct TaskSearchField: NSViewRepresentable {
 }
 
 private final class TaskPaneSplitView: NSSplitView {
-    private var positioned = false
+    private(set) var positioned = false
+    var savedWidths: [CGFloat]?
 
     override func layout() {
         super.layout()
-        guard !positioned, bounds.width >= 780, subviews.count == 3 else { return }
+        let dividers = 2 * dividerThickness
+        guard !positioned, bounds.width >= 780 + dividers, subviews.count == 3 else { return }
         positioned = true
         let previousDelegate = delegate
         delegate = nil
         // Open the right divider first, since AppKit can initially collapse the
         // two leading hosting views while adding arranged subviews.
-        setPosition(bounds.width * 0.5, ofDividerAt: 1)
-        setPosition(bounds.width * 0.25, ofDividerAt: 0)
+        if let widths = savedWidths, widths.count == 3, widths.allSatisfy({ $0.isFinite && $0 > 0 }) {
+            let available = bounds.width - dividers
+            var first = widths[0]
+            var second = widths[1]
+            if abs(widths.reduce(0, +) - available) >= 1 {
+                first = min(max(first, 180), available - 200 - 400)
+                second = min(max(second, 200), available - first - 400)
+            }
+            setPosition(first + dividerThickness + second, ofDividerAt: 1)
+            setPosition(first, ofDividerAt: 0)
+        } else {
+            setPosition(bounds.width * 0.5, ofDividerAt: 1)
+            setPosition(bounds.width * 0.25, ofDividerAt: 0)
+        }
         delegate = previousDelegate
     }
 }
@@ -588,6 +617,9 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 900, height: 480)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
+        if !window.setFrameUsingName(model.kind.frameAutosaveName) {
+            window.center()
+        }
         window.setFrameAutosaveName(model.kind.frameAutosaveName)
         let hosting = NSHostingView(rootView: TaskManagerView(model: model))
         hosting.sizingOptions = []
@@ -613,7 +645,6 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
             }
         }
         window.delegate = self
-        window.center()
     }
 
     required init?(coder: NSCoder) { nil }

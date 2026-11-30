@@ -85,6 +85,11 @@ final class TaskManagerModel: ObservableObject {
 
     private func prefKey(_ suffix: String) -> String { "\(kind.preferencesPrefix).\(suffix)" }
 
+    var paneWidths: [CGFloat]? {
+        get { (preferences.array(forKey: prefKey("paneWidths")) as? [Double])?.map { CGFloat($0) } }
+        set { preferences.set(newValue?.map { Double($0) }, forKey: prefKey("paneWidths")) }
+    }
+
     var selectedProject: TaskProject? { projects.first { $0.id == selectedProjectID } }
     var newProjectCategory: TaskCategory? {
         categories.first { $0.id == selectedProject?.categoryID } ?? categories.first

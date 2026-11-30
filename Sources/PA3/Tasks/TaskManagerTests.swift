@@ -140,18 +140,43 @@ func runTaskManagerTests() async -> [String] {
         check(afterDictation.tasks.first { $0.id == dictatedTaskID }?.body == "My unsaved draft Dictated addition.", "dictation saves into its original task before navigation")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 720),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: TaskManagerView(model: model))
-        window.contentView?.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
-        window.contentView?.layoutSubtreeIfNeeded()
         func findSplit(_ view: NSView) -> NSSplitView? {
             if let split = view as? NSSplitView, split.subviews.count == 3 { return split }
             return view.subviews.lazy.compactMap { findSplit($0) }.first
         }
-        if let content = window.contentView, let split = findSplit(content) {
+        func mountPanes(_ model: TaskManagerModel) async throws -> NSSplitView? {
+            let content = NSHostingView(rootView: TaskManagerView(model: model))
+            window.contentView = content
+            content.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            content.layoutSubtreeIfNeeded()
+            return findSplit(content)
+        }
+        if let split = try await mountPanes(model) {
             let half = split.subviews[0].frame.width + split.subviews[1].frame.width
             check(abs(half / split.bounds.width - 0.5) < 0.03, "project and task panes initially occupy half the window")
             check(split.subviews[0].frame.width >= 180 && split.subviews[1].frame.width >= 200, "both leading panes remain visible")
+            split.setPosition(740, ofDividerAt: 1)
+            split.setPosition(240, ofDividerAt: 0)
+            let taskWidths = split.arrangedSubviews.map { $0.frame.width }
+            check(model.paneWidths == taskWidths, "resizing saves all task pane widths")
+
+            let notesFolder = folder.appendingPathComponent("notes")
+            try FileManager.default.createDirectory(at: notesFolder, withIntermediateDirectories: true)
+            let notesController = DictationController(transcriber: TranscriberService(), preferences: preferences)
+            let notesModel = TaskManagerModel(kind: .notes, dictation: notesController, databaseURL: notesFolder, preferences: preferences)
+            await notesModel.open()
+            check(notesModel.paneWidths == nil, "notes start with independent pane preferences")
+            if let notesSplit = try await mountPanes(notesModel) {
+                notesSplit.setPosition(680, ofDividerAt: 1)
+                notesSplit.setPosition(350, ofDividerAt: 0)
+                let noteWidths = notesSplit.arrangedSubviews.map { $0.frame.width }
+                check(notesModel.paneWidths == noteWidths && model.paneWidths == taskWidths, "resizing notes saves independent pane widths")
+                let reopenedNotes = try await mountPanes(notesModel)?.arrangedSubviews.map { $0.frame.width }
+                check(reopenedNotes == noteWidths, "recreated note panes restore every saved width")
+            } else { check(false, "note window contains three native split panes") }
+            let reopenedTasks = try await mountPanes(model)?.arrangedSubviews.map { $0.frame.width }
+            check(reopenedTasks == taskWidths, "recreated task panes restore every saved width")
         } else { check(false, "task window contains three native split panes") }
         model.stopMonitoring()
 
