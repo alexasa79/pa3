@@ -29,8 +29,6 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         try {
             require(argc == 4, "Expected model, projector and speaker WAV paths");
-            require(narrationDecoderSupported(llama_version()),
-                    "Unsupported llama.cpp version. PA3 streaming requires tested llama.cpp 0.4.1; validate the decoder before upgrading.");
             llama_log_set(logMessage, nullptr);
             mtmd_helper_log_set(logMessage, nullptr);
             ggml_backend_load_all();
@@ -86,7 +84,7 @@ int main(int argc, char **argv) {
                     llama_sampler_chain_add(sampler, llama_sampler_init_min_p(0.05f, 1));
                     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
                     llama_sampler_chain_add(sampler, llama_sampler_init_dist(seed));
-                    mtmd_helper_gen_audio_inp input{};
+                    auto input = mtmd_helper_gen_audio_inp_default();
                     input.prompt = [request[@"text"] UTF8String];
                     input.prompt_len = strlen(input.prompt);
                     input.speaker_ref = speaker.bitmap;
@@ -98,6 +96,7 @@ int main(int argc, char **argv) {
                     require([request[@"pause"] isKindOfClass:NSNumber.class], "Missing narration pause");
                     const double pause = [request[@"pause"] doubleValue];
                     require(std::isfinite(pause) && pause >= 0 && pause <= 2, "Invalid narration pause");
+                    input.stream = streaming;
                     input.out_type = streaming ? MTMD_HELPER_GEN_AUDIO_OUTTYPE_PCM : MTMD_HELPER_GEN_AUDIO_OUTTYPE_WAV;
                     require(mtmd_helper_gen_audio_set_input(gen, &input) == 0, "Speech input failed");
                     int remaining;
@@ -105,6 +104,7 @@ int main(int argc, char **argv) {
                         remaining = mtmd_helper_gen_audio_step_prompt(gen, 512);
                         require(remaining >= 0, "Speech prompt failed");
                     } while (remaining > 0);
+                    std::vector<float> streamedPCM;
                     int64_t emittedSamples = 0;
                     int chunkIndex = 0;
                     bool speechStarted = false;
@@ -112,9 +112,18 @@ int main(int argc, char **argv) {
                         int32_t rate; const char *bytes; size_t length; int64_t samples;
                         require(mtmd_helper_gen_audio_get_output(gen, &rate, &bytes, &length, &samples) == 0,
                                 "Could not decode streaming audio");
-                        require(rate > 0 && samples >= emittedSamples && length == (size_t)samples * sizeof(float),
+                        require(samples >= 0 && length == (size_t)samples * sizeof(float),
                                 "Invalid streaming PCM");
-                        const float *pcm = reinterpret_cast<const float *>(bytes);
+                        if (samples > 0) {
+                            require(rate > 0 && bytes, "Invalid streaming PCM");
+                            const float *block = reinterpret_cast<const float *>(bytes);
+                            streamedPCM.insert(streamedPCM.end(), block, block + samples);
+                        } else if (!final || streamedPCM.empty()) {
+                            return;
+                        }
+                        require(rate > 0, "Invalid streaming sample rate");
+                        samples = static_cast<int64_t>(streamedPCM.size());
+                        const float *pcm = streamedPCM.data();
                         int64_t begin = emittedSamples;
                         // Trim only initial silence. Never trim the joins between streamed blocks.
                         if (!speechStarted) {
@@ -148,15 +157,15 @@ int main(int argc, char **argv) {
                         llama_token token = llama_sampler_sample(sampler, ctx, -1);
                         const float *next = nullptr;
                         require(mtmd_helper_gen_audio_step_gen(gen, token, hidden, &next, &stop) == 0, "Speech generation failed");
+                        if (streaming) publish();
                         if (!next) break;
                         hidden = next;
                         ++frames;
-                        // Only complete decoder windows may advance state before end-of-speech.
-                        if (streaming && narrationCanPublish(frames)) publish();
                     }
                     llama_sampler_free(sampler);
                     require(frames < 1024, "Speech exceeded the generation limit");
                     if (streaming) {
+                        require(mtmd_helper_gen_audio_flush(gen) == 0, "Could not flush streaming audio");
                         publish(true);
                         require(speechStarted, "The speech model returned silence");
                     } else {

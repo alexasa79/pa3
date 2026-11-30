@@ -66,8 +66,7 @@ integration-test:
 	$(MAKE) -C chrome-extension integration-test
 
 extension-install:
-	@test -n "$(EXTENSION_ID)" || { echo 'Usage: make extension-install EXTENSION_ID=<chrome-extension-id>'; exit 1; }
-	./chrome-extension/scripts/install_native_host.sh "$(EXTENSION_ID)"
+	./chrome-extension/scripts/install_native_host.sh
 
 tts-setup: speech-setup
 

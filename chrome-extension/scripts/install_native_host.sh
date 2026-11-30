@@ -1,39 +1,52 @@
 #!/bin/bash
 set -euo pipefail
 
-EXTENSION_ID="${1:?Usage: install_native_host.sh <chrome-extension-id>}"
-if [[ ! "$EXTENSION_ID" =~ ^[a-p]{32}$ ]]; then
-  echo "Expected a Chrome extension ID (32 lowercase letters a-p)." >&2
-  exit 1
-fi
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd -P)"
-HOST_PATH="$ROOT_DIR/native/reedah_native_host.py"
-MANIFEST_DIR="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts"
-MANIFEST_PATH="$MANIFEST_DIR/com.reedah.sayer.json"
+python3 - "$ROOT_DIR" <<'PY'
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
 
-if [[ ! -f "$HOST_PATH" ]]; then
-  echo "Native host file not found: $HOST_PATH"
-  exit 1
-fi
+root = Path(sys.argv[1])
+host_path = root / "native" / "reedah_native_host.py"
+manifest_dir = Path.home() / "Library/Application Support/Google/Chrome/NativeMessagingHosts"
+manifest_path = manifest_dir / "com.reedah.sayer.json"
 
-chmod +x "$HOST_PATH"
+try:
+    public_key = base64.b64decode(json.loads((root / "manifest.json").read_text())["key"], validate=True)
+    if not public_key:
+        raise ValueError("Chrome extension public key is empty")
+    # Chrome encodes the first 128 SHA-256 bits with the alphabet a-p.
+    extension_id = hashlib.sha256(public_key).hexdigest()[:32].translate(
+        str.maketrans("0123456789abcdef", "abcdefghijklmnop")
+    )
+    if not host_path.is_file() or not os.access(host_path, os.X_OK):
+        raise ValueError(f"Native host is missing or is not executable: {host_path}")
 
-if [[ ! -x "$HOST_PATH" ]]; then
-  echo "Native host is not executable: $HOST_PATH"
-  exit 1
-fi
+    manifest_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=manifest_dir, delete=False) as staged:
+        staged_path = Path(staged.name)
+        try:
+            json.dump({
+                "name": "com.reedah.sayer",
+                "description": "PA3 Chrome extension bridge",
+                "path": str(host_path),
+                "type": "stdio",
+                "allowed_origins": [f"chrome-extension://{extension_id}/"],
+            }, staged, indent=2)
+            staged.write("\n")
+            staged.close()
+            staged_path.replace(manifest_path)
+        finally:
+            staged_path.unlink(missing_ok=True)
+except (OSError, ValueError, KeyError) as error:
+    sys.exit(f"PA3 native host registration failed: {error}")
 
-mkdir -p "$MANIFEST_DIR"
-
-cat > "$MANIFEST_PATH" <<JSON
-{
-  "name": "com.reedah.sayer",
-  "description": "PA3 Chrome extension bridge",
-  "path": "$HOST_PATH",
-  "type": "stdio",
-  "allowed_origins": ["chrome-extension://$EXTENSION_ID/"]
-}
-JSON
-
-echo "Installed native host manifest to: $MANIFEST_PATH"
-echo "Native host path: $HOST_PATH"
+print(f"Installed native host manifest to: {manifest_path}")
+print(f"Native host path: {host_path}")
+print(f"Chrome extension ID: {extension_id}")
+PY

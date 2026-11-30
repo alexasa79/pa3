@@ -10,23 +10,23 @@ The menu-bar and Chrome wave icon has one canonical asset: `Resources/MenuBarIco
 
 1. From the repository root, build and launch PA3 as described in the [main README](../README.md#build-and-run). Let its speech models finish downloading.
 2. Open `chrome://extensions`, enable Developer mode, choose **Load unpacked**, and select this repository's **`chrome-extension/` directory**. Do not select the repository root or `chrome-extension/native/`.
-3. Copy PA3's extension ID and run this command from the repository root:
+3. Register the native bridge from the repository root:
 
    ```sh
-   make extension-install EXTENSION_ID=<chrome-extension-id>
+   make extension-install
    ```
 
 4. Open a web page, press **Alt+X** (Option+X on Mac), and use the paragraph controls. **Alt+A** jumps to the previous sentence, **Alt+D** jumps to the next sentence, and **Alt+S** pauses or resumes playback. On Mac, use Option instead of Alt. **Test Narration** in extension options also checks playback.
 
 Customize these four shortcuts in `chrome://extensions/shortcuts`. The extension does not assign an activation shortcut; Chrome also lists its built-in **Activate the extension** toolbar action. Leave that entry unassigned (clear any previously assigned key there) and use **Toggle PA3 overlays** instead.
 
-The bridge requires Python 3 and uses only its standard library. Chrome launches it on demand. Keep this checkout in place: the installed native host manifest points at `chrome-extension/native/reedah_native_host.py` here. After moving the checkout or changing the extension ID, repeat registration. If PA3 uses a custom port, set `PA3_NARRATION_PORT` in Chrome's launch environment as well.
+The bridge requires Python 3 and uses only its standard library. Chrome launches it on demand. Keep this checkout in place: the installed native host manifest points at `chrome-extension/native/reedah_native_host.py` here. Run `make extension-install` on each Mac and after moving the checkout. The public key in `manifest.json` keeps the extension ID the same across Macs and checkout paths. The installer uses that key to register the matching origin automatically. If PA3 uses a custom port, set `PA3_NARRATION_PORT` in Chrome's launch environment as well.
 
 After changing extension scripts, reload PA3 in `chrome://extensions` and refresh web pages that already contain its content script. Rebuild PA3 with `make app` and restart it after app or native helper changes.
 
 ## Existing installations
 
-All future development belongs in this repository's `chrome-extension/` directory. An unpacked extension's ID can change when loaded from a different path; Chrome treats that as a separate installation with separate settings. Save any playback settings before removing the old installation, load this directory, and register the ID Chrome displays. Remove the old extension once the new installation works to avoid duplicate overlays.
+If Chrome still shows the old path-based ID, note your playback settings, then reload PA3 in `chrome://extensions`. If Chrome still shows the old entry after reload, disable it and use **Load unpacked** to select this directory again. Use the ID printed by `make extension-install` to identify the new entry. Chrome stores settings per extension ID, so reapply your settings and shortcuts once. Remove the old entry after the new one works.
 
 ## Voice and playback
 

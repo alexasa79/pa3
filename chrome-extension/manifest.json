@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnWHXQl8g+zUprn98cBOwk5A4SYfkPhtt6/gn/KiuYEYSsZQHsAfdBLCF0xhklzrAHWKzMlp+LUSUG1YW87yKzuWW4bV8Sw6yrik4YB1pUhoOf7Il5CDC8FKLWAsjtpL7G9gjeL1+4Jy/0iju81pdif6I8k3NVrlsV0NiU1VivcxS7/5UfiGrCED7QShYtuMHwD/Tihi5fIzRtW1D6A4/Lf6OStDWUAYe4myci2DjSiUsgLngqu+OTeUOkL/WERraQT1E85cR87+e40ZFq83WQo5F1OyRaNg6Yb4dI9CN6GWjrmOQpHm+MRvogkqdg68oaV977smePCjJ1/slwJF2ZwIDAQAB",
   "name": "PA3",
   "version": "0.1.0",
   "description": "Read web pages aloud with PA3.",
