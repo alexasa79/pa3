@@ -227,8 +227,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         manager.present()
     }
 
+    private var hasOpenManager: Bool {
+        [taskWindow, notesWindow].contains { $0?.isPresented == true }
+    }
+
     private func updateManagerActivationPolicy() {
-        let hasOpenManager = [taskWindow, notesWindow].contains { $0?.isPresented == true }
         NSApp.setActivationPolicy(hasOpenManager ? .regular : .accessory)
     }
 
@@ -564,9 +567,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             previousApp = lastExternalApp
             previousWindow = lastExternalWindow
         }
-        taskWindow?.hide()
-        notesWindow?.hide()
-        updateManagerActivationPolicy()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         controller?.beginNewSession()
@@ -591,7 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func hideWindow() {
-        dismissPA3AndRestorePreviousApp()
+        dismissDictationAndRestorePreviousApp()
     }
 
     private func pasteAndHide(_ text: String) {
@@ -601,7 +601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let wrotePasteboard = pasteboard.setString(text, forType: .string)
         Logger.info("pasteboard write success=\(wrotePasteboard)")
 
-        dismissPA3AndRestorePreviousApp {
+        dismissDictationAndRestorePreviousApp {
             guard let target = NSWorkspace.shared.frontmostApplication else { return }
             let targetPID = target.processIdentifier
             let isScreenSharing = target.bundleIdentifier == "com.apple.ScreenSharing"
@@ -624,10 +624,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func dismissPA3AndRestorePreviousApp(afterRestore: (() -> Void)? = nil) {
+    private func dismissDictationAndRestorePreviousApp(afterRestore: (() -> Void)? = nil) {
         windowFocusRestorer?.cancel()
         window?.orderOut(nil)
-        NSApp.hide(nil)
+        if !hasOpenManager { NSApp.hide(nil) }
         restorePreviousApp(afterRestore: afterRestore)
     }
 
@@ -642,8 +642,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.processIdentifier {
             app.activate()
         }
-        // Hiding PA3 normally restores the right window already. Avoid three
-        // synchronous Accessibility writes unless a different window is focused.
+        // Avoid synchronous Accessibility writes when the remembered window already has focus.
         if let window {
             let focused = focusedWindow(for: app.processIdentifier)
             if focused.map({ CFEqual($0, window) }) != true {
