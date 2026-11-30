@@ -1,22 +1,6 @@
 import Darwin
 import Foundation
 
-enum NoteDirectoryLocation {
-    static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment,
-                        home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
-        if let override = environment["PA3_NOTES_DIRECTORY"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        // Notes share the iCloud Drive/PA3 folder alongside pa3.sqlite,
-        // organized directly as Section/Project/Subproject/<timestamp>.md.
-        let drive = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: drive.path) else {
-            throw TaskStoreError.message("iCloud Drive is unavailable. Enable iCloud Drive in System Settings, then retry.")
-        }
-        return drive.appendingPathComponent("PA3", isDirectory: true)
-    }
-}
-
 /// Filesystem-backed note store with no database. Top-level directories are
 /// sections, nested subdirectories are projects/subprojects, and `.md` files
 /// inside projects are notes named with PKB's `YYYY-MM-DDTHH-MM-SS.md` format.

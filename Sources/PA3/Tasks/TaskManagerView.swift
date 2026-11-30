@@ -58,8 +58,7 @@ struct TaskManagerView: View {
                 ContentUnavailableView {
                     Label(model.kind == .tasks ? "Task database" : "Notes folder", systemImage: "icloud")
                 } description: {
-                    let defaultMessage = model.kind == .tasks ? "Opening iCloud Drive/PA3/pa3.sqlite…" : "Opening iCloud Drive/PA3…"
-                    Text(model.errorMessage.isEmpty ? defaultMessage : model.errorMessage)
+                    Text(model.errorMessage.isEmpty ? model.storageStatus : model.errorMessage)
                 } actions: {
                     Button("Retry") { Task { await model.open() } }.disabled(model.busy)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)

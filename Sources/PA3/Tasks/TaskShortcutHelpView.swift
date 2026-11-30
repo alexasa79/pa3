@@ -38,7 +38,7 @@ struct TaskShortcutHelpView: View {
                                 .font(.system(size: 12, design: .monospaced))
                             Text("Relative #due: keywords and formulas (today, tomorrow, today+1w, +2w3d, +1m) expand to YYYY-MM-DD when leaving Insert mode.")
                         } else {
-                            Text("The first line is the note title. Each note is stored as a plain markdown file (`YYYY-MM-DDTHH-MM-SS.md`) inside `iCloud Drive/PA3/<Section>/<Project>/`.")
+                            Text("The first line is the note title. Each note is stored as a plain markdown file (`YYYY-MM-DDTHH-MM-SS.md`) inside its section and project folders.")
                         }
                         Text("In the projects list, n creates a project in the selected project's \(model.kind.sectionSingular). Subprojects and \(model.kind.sectionPlural) use the mouse controls.")
                     }.font(.system(size: 13)).foregroundStyle(.secondary)

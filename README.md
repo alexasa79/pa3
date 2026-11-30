@@ -20,9 +20,9 @@ After replacing `foo` with `bar`, `.` replaces the current selection with `bar`,
 
 ## Personal tasks
 
-Press **Control+Option+Command+T** to open the task manager, or choose **Task manager…** from PA3's menu-bar menu. Its shortcut can be changed in **Keyboard shortcuts…**. Opening dictation hides the task window; opening Tasks pauses and hides dictation. The separate task window has a project tree, a task list, and a description editor. Home and Work are the initial categories. Use the project pane's **+** menu to create a project; use **Subproject…** for a child of the selected project. Right-click a project to rename it or move its entire subtree. Click a category's disclosure triangle to collapse its projects. **New category…** adds a category; the gear menu also manages categories. **New task** creates a task in the selected project.
+Press **Control+Option+Command+T** to open the task manager, or choose **Task manager…** from PA3's menu-bar menu. Its shortcut can be changed in **Settings…**. Opening dictation hides the task window; opening Tasks pauses and hides dictation. The separate task window has a project tree, a task list, and a description editor. Home and Work are the initial categories. Use the project pane's **+** menu to create a project; use **Subproject…** for a child of the selected project. Right-click a project to rename it or move its entire subtree. Click a category's disclosure triangle to collapse its projects. **New category…** adds a category; the gear menu also manages categories. **New task** creates a task in the selected project.
 
-Tasks live in `iCloud Drive/PA3/pa3.sqlite`. PA3 needs iCloud Drive enabled and never falls back to another database silently. `PA3_TASK_DATABASE=/absolute/path/pa3.sqlite` overrides the location for testing. Insert and Dictation keep edits in memory until returning to Normal. Switching tasks or closing the window finishes and saves the active edit first. Normal-mode edits save automatically; Command-S retries a save only in Normal mode. The footer distinguishes unsaved edits, local saves, and iCloud's reported upload status. Connections use rollback journaling and close after coordinated file access. PA3 checks for external changes every four seconds while the task window is open. Use one editing computer at a time and allow uploads to finish before switching computers; whole-file iCloud sync does not merge concurrent edits across devices.
+The task database is `pa3.sqlite` in the notes and tasks folder, which defaults to `~/.pa3`. Insert and Dictation keep edits in memory until returning to Normal. Switching tasks or closing the window finishes and saves the active edit first. Normal-mode edits save automatically; Command-S retries a save only in Normal mode. The footer distinguishes unsaved edits, local saves, and iCloud's reported upload status. Connections use rollback journaling and close after coordinated file access. PA3 checks for external changes every four seconds while the task window is open. Use one editing computer at a time and allow uploads to finish before switching computers; whole-file iCloud sync does not merge concurrent edits across devices.
 
 The first line of a description is its subject, rendered in bold in the description and task list. The stored description remains plain text. Due dates, priority, and completion are derived from text, with no duplicate metadata columns:
 
@@ -40,13 +40,13 @@ The editor starts in Normal mode with Veda-style commands and Paper & Ink Markdo
 
 Both Normal and Insert support Home/End for line boundaries, Control-Left/Right and Option-Left/Right for word navigation, Command-Left/Right for line boundaries, and Control-Home/End or Command-Up/Down for document boundaries. Control-Up/Down and Option-Up/Down move to paragraph boundaries; Page Up/Down moves by a page. Add Shift to extend the selection. Standard Cocoa Control-A/E, Control-B/F, Control-P/N, and Control-V navigation also works in both modes. Navigation keeps the current mode and never changes panes or text.
 
-Before writes, PA3 saves periodic SQLite snapshots in `~/Library/Application Support/PA3/task-backups`, retaining 16 snapshots and creating at most one per 15-minute interval. A stale save keeps the draft in the window and offers **Save draft as new task**. `make task-manager-test` checks storage, conflicts, metadata, document insertion, and modal editing without opening the microphone.
+Before writes, PA3 saves periodic SQLite snapshots in `~/Library/Application Support/PA3/task-backups`, retaining up to 16 snapshots per workspace and creating at most one per 15-minute interval. A stale save keeps the draft in the window and offers **Save draft as new task**. `make task-manager-test` checks storage, conflicts, metadata, document insertion, and modal editing without opening the microphone.
 
 ## Personal notes
 
-Press **Control+Option+Command+N** to open the note manager, or choose **Note manager…** from PA3's menu-bar menu (configurable in **Keyboard shortcuts…**). It shares the same three-pane layout, keyboard navigation, `/` fuzzy search, Veda-style modal editor, and embedded dictation as Tasks, without a database.
+Press **Control+Option+Command+N** to open the note manager, or choose **Note manager…** from PA3's menu-bar menu (configurable in **Settings…**). It shares the same three-pane layout, keyboard navigation, `/` fuzzy search, Veda-style modal editor, and embedded dictation as Tasks, without a database.
 
-Notes are stored directly as plain UTF-8 markdown files (`YYYY-MM-DDTHH-MM-SS.md`, matching PKB's timestamp convention) inside `iCloud Drive/PA3/` alongside `pa3.sqlite`. Top-level directories are sections (**Personal** and **Work** initially, plus any sections you add), nested subdirectories are projects and subprojects, and `.md` files inside projects are notes. The first line of each note is displayed as its title. `PA3_NOTES_DIRECTORY=/absolute/path` overrides the root folder for testing.
+Notes are stored directly as plain UTF-8 markdown files (`YYYY-MM-DDTHH-MM-SS.md`, matching PKB's timestamp convention) inside the notes and tasks folder alongside `pa3.sqlite`. Top-level directories are sections (**Personal** and **Work** initially, plus any sections you add), nested subdirectories are projects and subprojects, and `.md` files inside projects are notes. The first line of each note is displayed as its title.
 
 ## Repository layout
 
@@ -78,7 +78,9 @@ make SIGN_IDENTITY=- app
 
 The app stays resident after paste. Use `Ctrl+Option+Command+P` to show it again, or use the menu-bar waveform icon.
 
-To change the four global shortcuts, right-click PA3's menu-bar icon and choose **Keyboard shortcuts…**. Click a shortcut and press the new combination, then choose **Save**. Include Control, Option, or Command. Escape cancels recording; Cancel discards edits. **Restore defaults** fills in the original combinations for review before saving. PA3 remembers saved shortcuts across launches and reports duplicate or unavailable combinations. Opening settings pauses active dictation.
+To change the global shortcuts, right-click PA3's menu-bar icon and choose **Settings…**. Click a shortcut and press the new combination, then choose **Save**. Include Control, Option, or Command. Escape cancels recording; Cancel discards edits. **Restore shortcut defaults** fills in the original combinations for review before saving. PA3 remembers saved shortcuts across launches and reports duplicate or unavailable combinations. Opening settings pauses active dictation.
+
+In the same dialog, use **Notes and tasks folder** to choose the shared storage directory. Clear the path to restore `~/.pa3`. Save and restart PA3 to use the new location. To open existing iCloud data, choose the original `iCloud Drive/PA3` folder.
 
 ## Testing
 

@@ -53,12 +53,15 @@ final class TaskManagerModel: ObservableObject {
     private var insertion: TaskDictationInsertion?
     private var endingDictation: Task<Void, Never>?
     private let preferences: UserDefaults
+    private let workspaceDirectory: URL
 
     init(kind: WorkspaceKind = .tasks, dictation: DictationController, databaseURL: URL? = nil,
-         store: (any TaskWorkspaceStore)? = nil, preferences: UserDefaults = .standard) {
+         store: (any TaskWorkspaceStore)? = nil, preferences: UserDefaults = .standard,
+         workspaceDirectory: URL? = nil) {
         self.kind = kind
         self.dictation = dictation
         self.preferences = preferences
+        self.workspaceDirectory = workspaceDirectory ?? WorkspaceStorage.directory(preferences: preferences)
         self.storageStatus = kind == .tasks ? "Opening task database…" : "Opening notes folder…"
         let prefix = kind.preferencesPrefix
         activePane = preferences.string(forKey: "\(prefix).activePane").flatMap(TaskPane.init(rawValue:)) ?? .projects
@@ -286,13 +289,12 @@ final class TaskManagerModel: ObservableObject {
             if store == nil {
                 switch kind {
                 case .tasks:
-                    let url = try TaskDatabaseLocation.resolve()
+                    let url = workspaceDirectory.appendingPathComponent("pa3.sqlite")
                     databaseURL = url
-                    store = TaskStore(url: url, backups: userDataDirectory().appendingPathComponent("task-backups", isDirectory: true))
+                    store = TaskStore(url: url, backups: WorkspaceStorage.backups(for: workspaceDirectory))
                 case .notes:
-                    let url = try NoteDirectoryLocation.resolve()
-                    databaseURL = url
-                    store = NoteDirectoryStore(rootURL: url)
+                    databaseURL = workspaceDirectory
+                    store = NoteDirectoryStore(rootURL: workspaceDirectory)
                 }
             }
             guard let store else { return }

@@ -62,20 +62,6 @@ enum TaskStoreError: LocalizedError {
 }
 
 enum TaskDatabaseLocation {
-    static func resolve(environment: [String: String] = ProcessInfo.processInfo.environment,
-                        home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> URL {
-        if let override = environment["PA3_TASK_DATABASE"], !override.isEmpty {
-            return URL(fileURLWithPath: override)
-        }
-        // PA3 is a locally signed, non-sandboxed Mac app. Use the user's visible
-        // iCloud Drive folder rather than an entitlement-only app container.
-        let drive = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: drive.path) else {
-            throw TaskStoreError.message("iCloud Drive is unavailable. Enable iCloud Drive in System Settings, then retry.")
-        }
-        return drive.appendingPathComponent("PA3", isDirectory: true).appendingPathComponent("pa3.sqlite")
-    }
-
     static func requireDownloaded(_ location: URL) throws {
         var url = location
         url.removeAllCachedResourceValues()

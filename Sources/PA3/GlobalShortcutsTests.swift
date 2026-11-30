@@ -101,7 +101,7 @@ func runGlobalShortcutsTests() -> [String] {
         (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
     }
     var saves = 0
-    let settings = ShortcutSettingsWindowController(shortcuts: manager) { saves += 1 }
+    let settings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let controls = buttons(in: settings.window!.contentView!)
     let record = controls.first { $0.tag == GlobalShortcutAction.dictation.rawValue }!
     check(controls.contains { $0.tag == GlobalShortcutAction.tasks.rawValue && $0.title == "⌃⌥⌘T" },
@@ -120,16 +120,27 @@ func runGlobalShortcutsTests() -> [String] {
     check(saves == 1 && manager.configuration.dictation == GlobalShortcutBinding(event: event(7, [.command, .option])),
           "Save applies recorded combination")
 
+    let storageFolder = FileManager.default.temporaryDirectory.standardizedFileURL
+    func storageField(in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.placeholderString == "~/.pa3" { return field }
+        return view.subviews.lazy.compactMap { storageField(in: $0) }.first
+    }
     let saved = manager.configuration
-    let cancelSettings = ShortcutSettingsWindowController(shortcuts: manager) { saves += 1 }
+    let cancelSettings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let cancelControls = buttons(in: cancelSettings.window!.contentView!)
-    cancelControls.first { $0.title == "Restore defaults" }!.performClick(nil)
+    cancelControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
+    storageField(in: cancelSettings.window!.contentView!)?.stringValue = storageFolder.path
     cancelControls.first { $0.title == "Cancel" }!.performClick(nil)
+    check(WorkspaceStorage.directory(preferences: preferences) == WorkspaceStorage.defaultDirectory(),
+          "Cancel discards the folder change")
     check(manager.configuration == saved && saves == 1, "Cancel discards restored defaults")
-    let defaultsSettings = ShortcutSettingsWindowController(shortcuts: manager) { saves += 1 }
+    let defaultsSettings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let defaultsControls = buttons(in: defaultsSettings.window!.contentView!)
-    defaultsControls.first { $0.title == "Restore defaults" }!.performClick(nil)
+    defaultsControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
+    storageField(in: defaultsSettings.window!.contentView!)?.stringValue = storageFolder.path
     defaultsControls.first { $0.title == "Save" }!.performClick(nil)
+    check(WorkspaceStorage.directory(preferences: preferences).path == storageFolder.path,
+          "Save persists the selected notes and tasks folder")
     check(manager.configuration == defaults && .load(from: preferences) == defaults, "Restore defaults saves original combinations")
     manager.unregister()
 

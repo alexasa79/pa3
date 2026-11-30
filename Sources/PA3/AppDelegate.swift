@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dictionariesWindow: NSWindow?
     private var downloadWindow: NSWindow?
     private var shortcutSettings: ShortcutSettingsWindowController?
+    private let workspaceDirectory = WorkspaceStorage.directory()
     private var taskWindow: TaskManagerWindow?
     private var notesWindow: TaskManagerWindow?
     private var dictationIsBusy: Bool {
@@ -159,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Read screen rectangle / Stop", action: #selector(readScreenRectangle), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Stop narration", action: #selector(stopNarrationFromMenu), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Dictionaries…", action: #selector(showDictionaries), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Keyboard shortcuts…", action: #selector(showShortcutSettings), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(showShortcutSettings), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Models…", action: #selector(showModelDownloads), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(quitFromMenu), keyEquivalent: "q"))
         for item in menu.items {
@@ -185,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     && self?.notesWindow?.model.dictation.narrationIsBlocked != true
             }
             taskDictation.globalShortcuts = shortcuts.configuration
-            let model = TaskManagerModel(kind: .tasks, dictation: taskDictation)
+            let model = TaskManagerModel(kind: .tasks, dictation: taskDictation, workspaceDirectory: workspaceDirectory)
             model.beforeDictation = { [weak self] in
                 _ = await self?.controller?.finishForDocument()
                 await self?.notesWindow?.model.finishDictation()
@@ -210,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     && self?.taskWindow?.model.dictation.narrationIsBlocked != true
             }
             noteDictation.globalShortcuts = shortcuts.configuration
-            let model = TaskManagerModel(kind: .notes, dictation: noteDictation)
+            let model = TaskManagerModel(kind: .notes, dictation: noteDictation, workspaceDirectory: workspaceDirectory)
             model.beforeDictation = { [weak self] in
                 _ = await self?.controller?.finishForDocument()
                 await self?.taskWindow?.model.finishDictation()

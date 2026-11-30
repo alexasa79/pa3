@@ -159,8 +159,29 @@ func runTaskManagerTests() async -> [String] {
         try Data().write(to: folder.appendingPathComponent(".unavailable.sqlite.icloud"))
         do { _ = try await TaskStore(url: placeholderURL).open(); check(false, "placeholder is never replaced by an empty database") } catch {}
         check(!FileManager.default.fileExists(atPath: placeholderURL.path), "placeholder access does not create a database")
-        let missingHome = folder.appendingPathComponent("missing-home")
-        do { _ = try TaskDatabaseLocation.resolve(environment: [:], home: missingHome); check(false, "missing iCloud Drive is reported") } catch {}
+        let storageSuite = "PA3.WorkspaceStorageTests.\(UUID())"
+        let storagePreferences = UserDefaults(suiteName: storageSuite)!
+        defer { storagePreferences.removePersistentDomain(forName: storageSuite) }
+        let storageHome = folder.appendingPathComponent("home")
+        check(WorkspaceStorage.directory(preferences: storagePreferences, home: storageHome).path == storageHome.appendingPathComponent(".pa3").path,
+              "workspace defaults to ~/.pa3")
+
+        let configuredFolder = folder.appendingPathComponent("workspace", isDirectory: true)
+        WorkspaceStorage.saveDirectory(configuredFolder, preferences: storagePreferences)
+        let reopenedPreferences = UserDefaults(suiteName: storageSuite)!
+        let configuredTasks = TaskManagerModel(dictation: DictationController(transcriber: TranscriberService()),
+                                               preferences: reopenedPreferences)
+        let configuredNotes = TaskManagerModel(kind: .notes, dictation: DictationController(transcriber: TranscriberService()),
+                                               preferences: reopenedPreferences)
+        await configuredTasks.open()
+        await configuredNotes.open()
+        check(configuredTasks.loaded && configuredTasks.databaseURL?.path == configuredFolder.appendingPathComponent("pa3.sqlite").path,
+              "the task manager opens the database from the saved workspace")
+        check(configuredNotes.loaded && configuredNotes.databaseURL?.path == configuredFolder.path,
+              "the note manager opens the same saved workspace")
+        WorkspaceStorage.saveDirectory(WorkspaceStorage.defaultDirectory(), preferences: reopenedPreferences)
+        check(WorkspaceStorage.directory(preferences: reopenedPreferences, home: storageHome).path == storageHome.appendingPathComponent(".pa3").path,
+              "saving the default folder clears the workspace preference")
     } catch { failures.append("tasks: unexpected storage error: \(error)") }
 
     let metadata = TaskMetadata("Subject\n#due:2026-02-28, #priority:2 #unknown:value")

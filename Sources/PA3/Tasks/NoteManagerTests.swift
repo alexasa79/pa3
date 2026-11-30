@@ -274,9 +274,6 @@ func runNoteManagerTests() async -> [String] {
         check(reopened.categories.map(\.name) == ["Private", "Work"],
               "reopening does not re-create renamed default sections")
 
-        // Missing iCloud Drive error check.
-        let missingHome = root.appendingPathComponent("no-icloud-home")
-        do { _ = try NoteDirectoryLocation.resolve(environment: [:], home: missingHome); check(false, "missing iCloud Drive is reported for notes") } catch {}
     } catch {
         failures.append("notes: unexpected error: \(error)")
     }
