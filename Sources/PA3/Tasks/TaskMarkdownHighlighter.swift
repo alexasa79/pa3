@@ -259,7 +259,7 @@ enum TaskMarkdownHighlighter {
         let paragraph = textGrid.paragraphStyle
         textView.layoutManager?.delegate = textGrid
         textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainerInset = NSSize(width: 0, height: textGrid.rowHeight)
+        textView.textContainerInset = .zero
         textView.defaultParagraphStyle = paragraph
 
         let analysis = analyze(in: text, highlightTaskTags: highlightTaskTags)
