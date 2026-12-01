@@ -11,6 +11,7 @@ func runTaskTextNavigationTests() -> [String] {
     scroll.hasVerticalScroller = true
     let editor = TaskModalTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 2400))
     editor.isRichText = false
+    editor.allowsUndo = true
     editor.font = .monospacedSystemFont(ofSize: 16, weight: .regular)
     editor.isVerticallyResizable = true
     editor.autoresizingMask = [.width]
@@ -34,6 +35,81 @@ func runTaskTextNavigationTests() -> [String] {
 
     let body = "alpha beta gamma\nsecond line here\nthird line"
     for mode in [TaskEditorMode.normal, .insert] {
+    let prose = String(String(repeating: "word ", count: 32).dropLast()) + "."
+    let reflowBody = "## Heading\n" + prose + "\n- Next item\n\nUntouched paragraph"
+    for mode in [TaskEditorMode.normal, .insert] {
+        editor.display(documentID: "reflow-\(mode)", body: reflowBody)
+        editor.setMode(mode)
+        editor.setSelectedRange(NSRange(location: 18, length: 0))
+        for width in [80, 100, 120, 80] {
+            press(12, flags: .option, text: "q")
+            let lines = editor.string.components(separatedBy: "\n")
+            check(lines.first == "## Heading" && lines[1].count == width - 1
+                  && lines.suffix(3) == ["- Next item", "", "Untouched paragraph"],
+                  "\(mode) Option-Q cycles through \(width) columns and edits only the current paragraph")
+            check(editor.mode == mode && editor.selectedRange().location == 18,
+                  "\(mode) Option-Q preserves the caret and mode")
+        }
+        if mode == .insert {
+            let wrapped = editor.string
+            editor.insertText("a", replacementRange: editor.selectedRange())
+            editor.insertText("b", replacementRange: editor.selectedRange())
+            editor.setMode(.normal)
+            editor.undoManager?.undo()
+            check(editor.string == wrapped, "typing after reflow starts a separate insert undo group")
+        }
+        editor.undoManager?.undo()
+        let restoredWidth = editor.string.components(separatedBy: "\n")[1].count
+        check(restoredWidth == 119, "\(mode) reflow is a single undo step, got \(restoredWidth)")
+    }
+    let exactly100 = String(repeating: "word ", count: 19) + "words\ncontinues here"
+    check(TaskParagraphReflow.edit(in: exactly100, at: exactly100.utf16.count)?.width == 120,
+          "a 100-column paragraph advances to 120 from the end of the document")
+    let wrappedAt80 = String(repeating: "word ", count: 16).dropLast() + "\n"
+        + String(repeating: "word ", count: 15) + "word."
+    let wrappedAt100 = String(repeating: "word ", count: 20).dropLast() + "\n"
+        + String(repeating: "word ", count: 11) + "word."
+    for mode in [TaskEditorMode.normal, .insert] {
+        editor.display(documentID: "already-wrapped-\(mode)", body: String(wrappedAt80))
+        editor.setMode(mode)
+        press(12, flags: .option, text: "q")
+        check(editor.string == wrappedAt100 && editor.mode == mode,
+              "\(mode) first Option-Q advances an already wrapped 79-character line to the 100-column ruler")
+    }
+    check(TaskParagraphReflow.edit(in: String(wrappedAt100), at: 0)?.width == 120,
+          "an already wrapped 99-character line advances to the 120-column ruler")
+    for length in [83, 84] {
+        let original = String(repeating: "word ", count: 15) + String(repeating: "x", count: length - 75)
+        let reflowed = String(repeating: "word ", count: 15).dropLast() + "\n"
+            + String(repeating: "x", count: length - 75)
+        for mode in [TaskEditorMode.normal, .insert] {
+            editor.display(documentID: "skip-ruler-\(length)-\(mode)", body: original)
+            editor.setMode(mode)
+            press(12, flags: .option, text: "q")
+            check(editor.string == reflowed && editor.mode == mode,
+                  "\(mode) skips unchanged 100 and 120 targets for a \(length)-column paragraph")
+            press(12, flags: .option, text: "q")
+            check(editor.string == original && editor.mode == mode,
+                  "\(mode) advances to 100 on the next press")
+            press(12, flags: .option, text: "q")
+            check(editor.string == reflowed && editor.mode == mode,
+                  "\(mode) skips an unchanged target during a repeated cycle")
+        }
+    }
+    check(TaskParagraphReflow.edit(in: "Short paragraph", at: 0) == nil,
+          "reflow stops when all three targets produce identical text")
+    let quote = "> - [ ] " + prose + "\n> - [ ] Next\nOutside the quote"
+    let quoteEdit = TaskParagraphReflow.edit(in: quote, at: 10)
+    check(quoteEdit?.text.hasPrefix("> - [ ] ") == true && quoteEdit?.text.contains("\n>       word") == true
+          && quoteEdit.map { NSMaxRange($0.range) } == 168, "quote list preserves checkbox and continuation prefix")
+    let fenced = "Before the code\n```\n" + prose + "\n```\nAfter the code"
+    check(TaskParagraphReflow.edit(in: fenced, at: 23) == nil, "fenced code is outside paragraph reflow")
+    check(TaskParagraphReflow.edit(in: reflowBody, at: 3) == nil, "a heading is outside paragraph reflow")
+    let hardBreak = prose + "  \nSeparate Markdown line"
+    let hardBreakEdit = TaskParagraphReflow.edit(in: hardBreak, at: 0)
+    check(hardBreakEdit?.text.hasSuffix("  ") == true && hardBreakEdit?.range.length == 162,
+          "reflow keeps a Markdown hard break and stops before the following line")
+
         editor.display(documentID: "navigation-\(mode)", body: body)
         editor.setMode(mode)
         func expect(_ name: String, from start: Int, code: UInt16, flags: NSEvent.ModifierFlags = [],

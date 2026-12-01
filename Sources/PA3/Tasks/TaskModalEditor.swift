@@ -177,6 +177,18 @@ final class TaskModalTextView: NSTextView {
         onChange?(string)
     }
 
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        beginInsertionUndoGroupIfNeeded()
+        return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+    }
+
+    private func beginInsertionUndoGroupIfNeeded() {
+        if mode == .insert, !groupedInsertion, undoManager?.groupingLevel == 0 {
+            undoManager?.beginUndoGrouping()
+            groupedInsertion = true
+        }
+    }
+
     /// Presentation only: task/note contents and clipboard operations remain plain text.
     private func applySubjectStyle() {
         TaskMarkdownHighlighter.apply(to: self, textGrid: textGrid, highlightTaskTags: highlightTaskTags)
@@ -198,6 +210,17 @@ final class TaskModalTextView: NSTextView {
         if let rect = normalCursorRect {
             (textColor ?? PaperTheme.ink).withAlphaComponent(0.45).setFill()
             rect.fill()
+        }
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        PaperTheme.muted.withAlphaComponent(0.25).setFill()
+        let origin = textContainerOrigin.x + textGrid.textStartX
+        for column in TaskParagraphReflow.rulers {
+            let x = floor(origin + CGFloat(column) * textGrid.cellWidth)
+            let guide = NSRect(x: x, y: rect.minY, width: 1, height: rect.height)
+            guide.intersection(rect).fill()
         }
     }
 
@@ -648,6 +671,7 @@ final class TaskModalTextView: NSTextView {
     override func keyDown(with event: NSEvent) {
         guard isEditable else { return }
         if handleNavigation(event) { return }
+        if handleReflow(event) { return }
         if event.modifierFlags.contains(.command) {
             if handleCommand(event) { return }
             super.keyDown(with: event)
@@ -665,11 +689,13 @@ final class TaskModalTextView: NSTextView {
             if mode == .insert, !hasMarkedText() {
                 if [36, 76].contains(event.keyCode) {
                     let indent = TaskEditorText.indentation(string as NSString, at: selectedRange().location)
+                    beginInsertionUndoGroupIfNeeded()
                     replace(selectedRange(), with: "\n" + indent)
                     return
                 }
                 if event.keyCode == 48 {
                     if event.modifierFlags.contains(.shift) { unindentCurrentLineInInsert() }
+                    beginInsertionUndoGroupIfNeeded()
                     else { replace(selectedRange(), with: TaskEditorText.indentUnit) }
                     return
                 }
@@ -785,11 +811,39 @@ final class TaskModalTextView: NSTextView {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self, handleNavigation(event) || handleCommand(event) { return true }
+        if window?.firstResponder === self, handleReflow(event) || handleNavigation(event) || handleCommand(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
     private enum CursorMotion {
+    private func handleReflow(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard flags == .option, event.charactersIgnoringModifiers?.lowercased() == "q",
+              isEditable, mode != .dictation, !hasMarkedText() else { return false }
+        pending = ""; pendingCount = 1; countText = ""
+        let cursor = selectedRange().location
+        guard let edit = TaskParagraphReflow.edit(in: string, at: cursor) else { return true }
+        let inserting = mode == .insert
+        if inserting {
+            finishInsertCapture()
+            if groupedInsertion {
+                undoManager?.endUndoGrouping()
+                groupedInsertion = false
+            }
+        }
+        breakUndoCoalescing()
+        undoManager?.beginUndoGrouping()
+        replace(edit.range, with: edit.text)
+        setSelectedRange(NSRange(location: edit.cursor, length: 0))
+        if mode == .normal { clampNormalCursor() }
+        scrollRangeToVisible(selectedRange())
+        breakUndoCoalescing()
+        undoManager?.endUndoGrouping()
+        // The next text edit opens a fresh insert group. Opening it here
+        // can leave an extra undo step if the user exits Insert immediately.
+        return true
+    }
+
         case left, right, up, down, wordLeft, wordRight, lineStart, lineEnd
         case documentStart, documentEnd, paragraphStart, paragraphEnd, pageUp, pageDown
 

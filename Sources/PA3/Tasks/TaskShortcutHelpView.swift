@@ -73,6 +73,7 @@ struct TaskShortcutHelpView: View {
                 "Ctrl/Option + ←/→: move by words", "⌘← / ⌘→: beginning / end of line",
                 "Ctrl-Home/End: beginning / end of \(editorLower)", "⌘↑ / ⌘↓: beginning / end of \(editorLower)",
                 "Ctrl/Option + ↑/↓: beginning / end of paragraph", "Page Up / Down: move by a page",
+                "Option-Q: reflow the current paragraph through the 80, 100, and 120 column rulers",
                 "Shift + navigation: extend the text selection", "Control-A / E: beginning / end of line",
                 "Control-B / F: move left / right", "Control-P / N: move up / down", "Control-V: page down"
             ]),
