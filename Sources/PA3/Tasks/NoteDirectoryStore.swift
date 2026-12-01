@@ -193,6 +193,15 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
                       c.year ?? 0, c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
     }
 
+    private static func noteTimestamp(for file: URL) -> String? {
+        let stem = file.deletingPathExtension().lastPathComponent
+        if let match = stem.wholeMatch(of: /([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2})-([0-9]{2})-[0-9]{2}(?:-[0-9]+)*/) {
+            return "\(match.1) \(match.2):\(match.3)"
+        }
+        guard let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }
+        return created.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())
+    }
+
     private func nextTimestampFilename(in directory: URL, date: Date) -> String {
         uniqueFilename(preferred: Self.timestampFilename(for: date), in: directory)
     }
@@ -246,7 +255,8 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
             let noteID = "\(projectID)/\(fileURL.lastPathComponent)"
             do {
                 let body = try readCoordinated(from: fileURL)
-                snapshot.tasks.append(PersonalTask(id: noteID, projectID: projectID, body: body))
+                snapshot.tasks.append(PersonalTask(id: noteID, projectID: projectID, body: body,
+                                                   noteTimestamp: Self.noteTimestamp(for: fileURL)))
             } catch TaskStoreError.downloading {
                 snapshot.noteReadWarnings.append("\(noteID)\nDownloading from iCloud…")
             } catch {

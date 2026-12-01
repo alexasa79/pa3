@@ -83,6 +83,14 @@ func runNoteStorageTests() async -> [String] {
         check(model.noteReadWarnings.isEmpty && model.tasks.contains { $0.id == unreadableID && $0.body == "# Recovered" }
               && model.tasks.contains { $0.id == pendingID && $0.body == "# Downloaded" },
               "refresh restores recovered notes and clears their warnings")
+        check(model.tasks.first { $0.id == unreadableID }?.noteTimestamp != nil,
+              "notes with custom filenames show their file creation time")
+
+        let timestampedID = "\(work)/2026-11-27T19-54-05-1.md"
+        try Data("# Timestamped note".utf8).write(to: root.appendingPathComponent(timestampedID))
+        await model.refresh()
+        check(model.tasks.first { $0.id == timestampedID }?.noteTimestamp == "2026-11-27 19:54",
+              "a collision suffix preserves the original note timestamp")
     } catch {
         failures.append("notes storage: unexpected error: \(error)")
     }

@@ -261,9 +261,16 @@ struct TaskManagerView: View {
                                 Button { model.toggleCompletion(task) } label: { Image(systemName: task.metadata.done ? "checkmark.circle.fill" : "circle") }
                                     .buttonStyle(.plain).help(task.metadata.done ? "Reopen task" : "Complete task with #done")
                             }
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: model.kind == .notes ? 1 : 4) {
                                 Text(title).fontWeight(.bold).lineLimit(2)
                                     .strikethrough(model.kind.supportsTaskMetadata && task.metadata.done)
+                                if let timestamp = task.noteTimestamp {
+                                    Text(timestamp)
+                                        .font(.system(size: 10))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
                                 if model.kind.supportsTaskMetadata, (task.metadata.priority != nil || task.metadata.due != nil) {
                                     HStack(spacing: 6) {
                                         if let priority = task.metadata.priority { priorityBadge(priority) }
