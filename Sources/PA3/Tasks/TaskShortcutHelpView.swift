@@ -66,6 +66,7 @@ struct TaskShortcutHelpView: View {
                 "Return or Right: projects → \(items) → \(editorLower)", "Left: \(items) → projects",
                 "Escape: close search, or \(editorLower) in Normal → \(items) → projects", "n: new \(item) in \(items), new project in projects",
                 "Command-N: also creates a \(item) from the \(item) list",
+                "dd: delete the selected \(item) from the list after confirmation",
                 "q / Q: save and close \(windowName) from lists or Normal mode", "Command-Q / W: save and close \(windowName), keeping PA3 running"
             ]),
             ("\(editor) · navigation in Normal and Insert", [

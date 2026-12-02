@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class TaskNavigationWindow: NSWindow {
     weak var model: TaskManagerModel?
+    private var pendingDeleteID: String?
 
     func focusActivePane() {
         guard let model, isVisible, attachedSheet == nil, model.loaded else { return }
@@ -60,6 +61,7 @@ final class TaskNavigationWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleTaskKey(event) { return }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { pendingDeleteID = nil }
         if event.type == .leftMouseDown, let model, let contentView,
            let hit = contentView.hitTest(contentView.convert(event.locationInWindow, from: nil)) {
             var view: NSView? = hit
@@ -81,6 +83,8 @@ final class TaskNavigationWindow: NSWindow {
 
     @discardableResult
     func handleTaskKey(_ event: NSEvent) -> Bool {
+        let previousDeleteID = pendingDeleteID
+        pendingDeleteID = nil
         guard let model else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -96,7 +100,7 @@ final class TaskNavigationWindow: NSWindow {
             }
             return false
         }
-        guard attachedSheet == nil else { return false }
+        guard attachedSheet == nil, !model.showingDeletePrompt else { return false }
         if flags == .command {
             switch key {
             case "n":
@@ -159,6 +163,14 @@ final class TaskNavigationWindow: NSWindow {
         case 125: model.moveSelection(1); return true
         case 126: model.moveSelection(-1); return true
         default:
+            if key == "d", model.activePane == .tasks {
+                if !event.isARepeat, !model.busy, !model.conflict,
+                   let id = model.selectedTaskID {
+                    if previousDeleteID == id { model.requestDelete() }
+                    else { pendingDeleteID = id }
+                }
+                return true
+            }
             if key == "/", model.activePane == .tasks {
                 model.beginTaskSearch()
                 return true

@@ -883,6 +883,15 @@ private func runTaskNavigationTests() async -> [String] {
         check(model.selectedTaskID == second, "Down selects the next task")
         press(code: 126); await settle()
         check(model.selectedTaskID == first, "Up selects the previous task")
+        press("d", code: 2)
+        check(!model.showingDeletePrompt, "one d does not prompt to delete a task")
+        press(code: 126)
+        press("d", code: 2)
+        check(!model.showingDeletePrompt, "a navigation key cancels the pending delete")
+        press("d", code: 2)
+        check(model.showingDeletePrompt && model.selectedTaskID == first,
+              "dd prompts to delete the selected task")
+        model.showingDeletePrompt = false
         press(code: 124); await settle()
         check(model.activePane == .description && window.firstResponder === model.editor, "Right focuses the selected description (pane: \(model.activePane), responder: \(String(describing: window.firstResponder)), editor: \(String(describing: model.editor)))")
         check(model.editor?.layoutManager?.delegate === model.editor?.textGrid

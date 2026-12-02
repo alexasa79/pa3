@@ -44,7 +44,6 @@ struct TaskManagerView: View {
     @State private var promptTitle = ""
     @State private var showingNamePrompt = false
     @State private var newProjectName = ""
-    @State private var showingDelete = false
     @State private var showingDiscard = false
     @State private var showingNoteReadWarnings = false
 
@@ -85,7 +84,7 @@ struct TaskManagerView: View {
             Button("Cancel", role: .cancel) {}
             Button("Save") { saveName() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .alert("Delete this \(model.kind.itemSingular)?", isPresented: $showingDelete) {
+        .alert("Delete this \(model.kind.itemSingular)?", isPresented: $model.showingDeletePrompt) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) { model.deleteTask() }
         } message: {
@@ -369,8 +368,8 @@ struct TaskManagerView: View {
                     .disabled(model.selectedTaskID == nil || model.editorMode == .dictation || model.busy)
                 Button { model.beginDictation() } label: { Image(systemName: "mic") }.help("Dictate at cursor or replace selected text")
                     .disabled(model.selectedTaskID == nil || model.editorMode == .dictation || model.busy || model.conflict)
-                Button { showingDelete = true } label: { Image(systemName: "trash") }.help("Delete \(model.kind.itemSingular)")
-                    .disabled(model.selectedTaskID == nil || model.busy || model.conflict)
+                Button { model.requestDelete() } label: { Image(systemName: "trash") }.help("Delete \(model.kind.itemSingular)")
+                    .disabled(model.selectedTaskID == nil || model.busy || model.conflict || model.editorMode == .dictation)
             }.padding(12).background(paneHighlight(.description))
             Divider()
             ZStack {

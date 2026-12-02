@@ -197,6 +197,15 @@ func runNoteManagerTests() async -> [String] {
         manager.present()
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(80))
+        model.activatePane(.tasks)
+        window.focusActivePane()
+        let deleteEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                            windowNumber: window.windowNumber, context: nil, characters: "d",
+                                            charactersIgnoringModifiers: "d", isARepeat: false, keyCode: 2)!
+        check(window.handleTaskKey(deleteEvent) && !model.showingDeletePrompt, "one d only starts the note delete shortcut")
+        check(window.handleTaskKey(deleteEvent) && model.showingDeletePrompt, "dd prompts to delete the selected note")
+        model.showingDeletePrompt = false
+
         model.activatePane(.description)
         model.editor?.setMode(.insert)
         model.editor?.insertText("\nKeep #due:tomorrow literal", replacementRange: NSRange(location: (model.draft as NSString).length, length: 0))

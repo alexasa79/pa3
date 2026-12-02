@@ -29,6 +29,7 @@ final class TaskManagerModel: ObservableObject {
     @Published var isSearchingTasks = false
     @Published var showingShortcutHelp = false
     @Published var showingNewProjectPrompt = false
+    @Published var showingDeletePrompt = false
     @Published private(set) var activePane: TaskPane
     @Published var expandedProjects: Set<String> = []
     @Published var collapsedCategories: Set<String> {
@@ -551,6 +552,11 @@ final class TaskManagerModel: ObservableObject {
                 editor.setSelectedRange(NSRange(location: end, length: 0))
             }
         }) { [self] store in selectedTaskID = try await store.addTask(projectID: project, body: Self.newDocumentTemplate) }
+    }
+
+    func requestDelete() {
+        guard selectedTaskID != nil, !busy, !conflict, editorMode != .dictation else { return }
+        showingDeletePrompt = true
     }
 
     func deleteTask() {
