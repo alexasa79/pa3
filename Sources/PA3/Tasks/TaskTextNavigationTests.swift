@@ -33,8 +33,6 @@ func runTaskTextNavigationTests() -> [String] {
         else { editor.keyDown(with: event) }
     }
 
-    let body = "alpha beta gamma\nsecond line here\nthird line"
-    for mode in [TaskEditorMode.normal, .insert] {
     let prose = String(String(repeating: "word ", count: 32).dropLast()) + "."
     let reflowBody = "## Heading\n" + prose + "\n- Next item\n\nUntouched paragraph"
     for mode in [TaskEditorMode.normal, .insert] {
@@ -110,6 +108,32 @@ func runTaskTextNavigationTests() -> [String] {
     check(hardBreakEdit?.text.hasSuffix("  ") == true && hardBreakEdit?.range.length == 162,
           "reflow keeps a Markdown hard break and stops before the following line")
 
+    let body = "alpha beta gamma\nsecond line here\nthird line"
+    // Mirrors the five scenarios in VEDA's TestLineNavigation.
+    func lineNavigation(_ body: String, mode: TaskEditorMode, from start: Int,
+                        steps: [(UInt16, String?, Int)], name: String) {
+        editor.display(documentID: "line-navigation-\(name)", body: body)
+        editor.setMode(mode)
+        editor.setSelectedRange(NSRange(location: start, length: 0))
+        for (key, text, offset) in steps {
+            press(key, text: text)
+            check(editor.selectedRange() == NSRange(location: offset, length: 0),
+                  "VEDA \(name): cursor at \(editor.selectedRange().location), expected \(offset)")
+            check(editor.mode == mode && editor.string == body, "VEDA \(name) preserves mode and text")
+        }
+    }
+    lineNavigation("Hello, World!", mode: .normal, from: 7, steps: [(115, nil, 0), (0, "0", 0)],
+                   name: "beginning of line")
+    lineNavigation("Hello, World!", mode: .normal, from: 0, steps: [(119, nil, 12), (0, "$", 12)],
+                   name: "end of line")
+    lineNavigation("First line\nSecond line\nThird", mode: .normal, from: 17,
+                   steps: [(115, nil, 11), (119, nil, 21), (125, nil, 27), (115, nil, 23), (119, nil, 27)],
+                   name: "multiple lines")
+    lineNavigation("Line1\n\nLine3", mode: .normal, from: 6, steps: [(115, nil, 6), (119, nil, 6)],
+                   name: "empty line")
+    lineNavigation("Hello, World!", mode: .insert, from: 7, steps: [(115, nil, 0), (119, nil, 13)],
+                   name: "insert mode")
+    for mode in [TaskEditorMode.normal, .insert] {
         editor.display(documentID: "navigation-\(mode)", body: body)
         editor.setMode(mode)
         func expect(_ name: String, from start: Int, code: UInt16, flags: NSEvent.ModifierFlags = [],
@@ -120,14 +144,15 @@ func runTaskTextNavigationTests() -> [String] {
             check(editor.mode == mode && editor.string == body, "\(mode) \(name) preserves the mode and text")
         }
         expect("Home", from: 26, code: 115, range: NSRange(location: 17, length: 0))
-        expect("End", from: 26, code: 119, range: NSRange(location: 33, length: 0))
+        let lineEnd = NSRange(location: mode == .normal ? 32 : 33, length: 0)
+        expect("End", from: 26, code: 119, range: lineEnd)
         expect("Shift-Home", from: 26, code: 115, flags: .shift, range: NSRange(location: 17, length: 9))
         expect("Shift-End", from: 26, code: 119, flags: .shift, range: NSRange(location: 26, length: 7))
         expect("Control-Home", from: 26, code: 115, flags: .control, range: NSRange(location: 0, length: 0))
         expect("Control-End", from: 26, code: 119, flags: .control, range: NSRange(location: 44, length: 0))
         expect("Control-Shift-End", from: 26, code: 119, flags: [.control, .shift], range: NSRange(location: 26, length: 18))
         expect("Command-Left", from: 26, code: 123, flags: .command, range: NSRange(location: 17, length: 0), equivalent: true)
-        expect("Command-Right", from: 26, code: 124, flags: .command, range: NSRange(location: 33, length: 0), equivalent: true)
+        expect("Command-Right", from: 26, code: 124, flags: .command, range: lineEnd, equivalent: true)
         expect("Command-Up", from: 26, code: 126, flags: .command, range: NSRange(location: 0, length: 0), equivalent: true)
         expect("Command-Down", from: 26, code: 125, flags: .command, range: NSRange(location: 44, length: 0), equivalent: true)
         expect("Command-Shift-Up", from: 26, code: 126, flags: [.command, .shift], range: NSRange(location: 0, length: 26), equivalent: true)
@@ -147,12 +172,13 @@ func runTaskTextNavigationTests() -> [String] {
         expect("Shift-Left", from: 6, code: 123, flags: .shift, range: NSRange(location: 5, length: 1))
         expect("Shift-Right", from: 6, code: 124, flags: .shift, range: NSRange(location: 6, length: 1))
         expect("Control-A", from: 26, code: 0, flags: .control, range: NSRange(location: 17, length: 0), text: "a")
-        expect("Control-E", from: 26, code: 14, flags: .control, range: NSRange(location: 33, length: 0), text: "e")
+        expect("Control-E", from: 26, code: 14, flags: .control, range: lineEnd, text: "e")
         expect("Control-B", from: 26, code: 11, flags: .control, range: NSRange(location: 25, length: 0), text: "b")
         expect("Control-F", from: 26, code: 3, flags: .control, range: NSRange(location: 27, length: 0), text: "f")
         expect("Control-P", from: 17, code: 35, flags: .control, range: NSRange(location: 0, length: 0), text: "p")
         expect("Control-N", from: 0, code: 45, flags: .control, range: NSRange(location: 17, length: 0), text: "n")
         expect("translated Fn-Left/Home", from: 26, code: 123, range: NSRange(location: 17, length: 0), text: "\u{f729}")
+        expect("translated Fn-Right/End", from: 26, code: 124, range: lineEnd, text: "\u{f72b}")
 
         let unicode = "A 👨‍👩‍👧‍👦 שלום B"
         let emoji = (unicode as NSString).range(of: "👨‍👩‍👧‍👦")
@@ -166,6 +192,17 @@ func runTaskTextNavigationTests() -> [String] {
         press(124, flags: .shift)
         check(editor.selectedRange() == emoji, "\(mode) Shift-Right selects the whole composed character")
         check(editor.string == unicode && editor.mode == mode, "Unicode navigation preserves text and mode")
+
+        let prefix = String(repeating: "word ", count: 24)
+        let trailingEmoji = "👨‍👩‍👧‍👦"
+        let wrappedLine = prefix + trailingEmoji
+        editor.display(documentID: "soft-wrapped-line-end-\(mode)", body: wrappedLine + "\n\nNext line")
+        editor.setMode(mode)
+        press(119)
+        let expectedEnd = mode == .normal ? prefix.utf16.count : wrappedLine.utf16.count
+        check(editor.selectedRange().location == expectedEnd, "\(mode) End reaches the logical line end")
+        press(115)
+        check(editor.selectedRange().location == 0, "\(mode) Home reaches the logical line start")
 
         let longBody = (0..<120).map { "Line \($0) with words" }.joined(separator: "\n")
         editor.display(documentID: "pages-\(mode)", body: longBody)

@@ -389,7 +389,8 @@ final class TaskModalTextView: NSTextView {
     private func clampNormalCursor() {
         let source = string as NSString
         let point = min(selectedRange().location, source.length)
-        setSelectedRange(NSRange(location: min(point, TaskEditorText.lastCharacter(source, at: point)), length: 0))
+        let clamped = NSRange(location: min(point, TaskEditorText.lastCharacter(source, at: point)), length: 0)
+        if selectedRange() != clamped { setSelectedRange(clamped) }
     }
 
     private func pasteModal(after: Bool, count: Int) {
@@ -670,8 +671,8 @@ final class TaskModalTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         guard isEditable else { return }
-        if handleNavigation(event) { return }
         if handleReflow(event) { return }
+        if handleNavigation(event) { return }
         if event.modifierFlags.contains(.command) {
             if handleCommand(event) { return }
             super.keyDown(with: event)
@@ -688,14 +689,14 @@ final class TaskModalTextView: NSTextView {
         if mode == .insert || hasMarkedText() {
             if mode == .insert, !hasMarkedText() {
                 if [36, 76].contains(event.keyCode) {
-                    let indent = TaskEditorText.indentation(string as NSString, at: selectedRange().location)
                     beginInsertionUndoGroupIfNeeded()
+                    let indent = TaskEditorText.indentation(string as NSString, at: selectedRange().location)
                     replace(selectedRange(), with: "\n" + indent)
                     return
                 }
                 if event.keyCode == 48 {
-                    if event.modifierFlags.contains(.shift) { unindentCurrentLineInInsert() }
                     beginInsertionUndoGroupIfNeeded()
+                    if event.modifierFlags.contains(.shift) { unindentCurrentLineInInsert() }
                     else { replace(selectedRange(), with: TaskEditorText.indentUnit) }
                     return
                 }
@@ -770,8 +771,10 @@ final class TaskModalTextView: NSTextView {
             openLine(below: key == "o", enterInsert: true)
         case "h", "\u{f702}": for _ in 0..<count { moveNormalHorizontally(forward: false) }
         case "l", "\u{f703}": for _ in 0..<count { moveNormalHorizontally(forward: true) }
-        case "j", "\u{f701}": for _ in 0..<count { moveDown(nil) }
-        case "k", "\u{f700}": for _ in 0..<count { moveUp(nil) }
+        case "j", "\u{f701}":
+            for _ in 0..<count { moveDown(nil); clampNormalCursor() }
+        case "k", "\u{f700}":
+            for _ in 0..<count { moveUp(nil); clampNormalCursor() }
         case "w", "W", "b", "B":
             var destination = point
             for _ in 0..<count {
@@ -815,7 +818,6 @@ final class TaskModalTextView: NSTextView {
         return super.performKeyEquivalent(with: event)
     }
 
-    private enum CursorMotion {
     private func handleReflow(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard flags == .option, event.charactersIgnoringModifiers?.lowercased() == "q",
@@ -844,6 +846,7 @@ final class TaskModalTextView: NSTextView {
         return true
     }
 
+    private enum CursorMotion {
         case left, right, up, down, wordLeft, wordRight, lineStart, lineEnd
         case documentStart, documentEnd, paragraphStart, paragraphEnd, pageUp, pageDown
 
@@ -919,10 +922,22 @@ final class TaskModalTextView: NSTextView {
         pending = ""; countText = ""
         let commands = motion.commands
         for _ in 0..<count {
-            if mode == .normal, primary.isEmpty, !flags.contains(.shift), selectedRange().length == 0,
+            if !flags.contains(.shift), motion == .lineStart || motion == .lineEnd {
+                let source = string as NSString
+                let point = selectedRange().location
+                let line = TaskEditorText.line(source, at: point)
+                let target = motion == .lineStart ? line.range.location : line.contentEnd
+                setSelectedRange(NSRange(location: target, length: 0))
+                if mode == .normal, motion == .lineEnd { clampNormalCursor() }
+            } else if mode == .normal, primary.isEmpty, !flags.contains(.shift), selectedRange().length == 0,
                motion == .left || motion == .right {
                 moveNormalHorizontally(forward: motion == .right)
-            } else { doCommand(by: flags.contains(.shift) ? commands.select : commands.move) }
+            } else {
+                doCommand(by: flags.contains(.shift) ? commands.select : commands.move)
+                if mode == .normal, !flags.contains(.shift), motion == .up || motion == .down {
+                    clampNormalCursor()
+                }
+            }
         }
         scrollRangeToVisible(selectedRange())
         return true
