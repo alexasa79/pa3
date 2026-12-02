@@ -173,6 +173,7 @@ final class TaskModalTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         applySubjectStyle()
+        needsDisplay = true
         if let documentID { documentTexts[documentID] = string }
         onChange?(string)
     }
@@ -692,6 +693,7 @@ final class TaskModalTextView: NSTextView {
                     beginInsertionUndoGroupIfNeeded()
                     let indent = TaskEditorText.indentation(string as NSString, at: selectedRange().location)
                     replace(selectedRange(), with: "\n" + indent)
+                    scrollRangeToVisible(selectedRange())
                     return
                 }
                 if event.keyCode == 48 {

@@ -73,11 +73,18 @@ extension TaskModalTextView {
         var labels: [(number: Int, baseline: CGFloat)] = []
         for index in max(0, lower - 1)..<starts.count {
             let start = starts[index]
-            if start > NSMaxRange(characters) { break }
-            let fragment = start == length ? layout.extraLineFragmentRect
-                : layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil)
+            if start >= length || start > NSMaxRange(characters) { break }
+            let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil)
             if fragment.maxY <= visible.minY || fragment.minY >= visible.maxY { continue }
             labels.append((index + 1, origin.y + fragment.minY + textGrid.baseline))
+        }
+        // The final empty line has a layout fragment but no glyphs, so it is
+        // outside the character range returned for the visible glyphs.
+        if starts.last == length, layout.extraLineFragmentTextContainer === container {
+            let fragment = layout.extraLineFragmentRect
+            if fragment.height > 0, fragment.maxY > visible.minY, fragment.minY < visible.maxY {
+                labels.append((starts.count, origin.y + fragment.minY + textGrid.baseline))
+            }
         }
         return labels
     }

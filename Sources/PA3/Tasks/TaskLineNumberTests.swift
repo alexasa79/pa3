@@ -115,6 +115,22 @@ func runTaskLineNumberTests() -> [String] {
     editor.scrollRangeToVisible(NSRange(location: (editor.string as NSString).length, length: 0))
     check(editor.visibleLineNumbers.last?.number == 1200 && editor.visibleLineNumbers.first?.number ?? 0 > 1,
           "scrolling to the bottom shows the corresponding high line numbers")
+    editor.setMode(.insert)
+    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+    if let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                   windowNumber: window.windowNumber, context: nil, characters: "\r",
+                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+        for number in 1201...1204 {
+            editor.keyDown(with: enter)
+            check(editor.selectedRange().location == editor.string.utf16.count && grid.lineStarts.count == number,
+                  "Return immediately advances the caret and the line index to line \(number)")
+            check(editor.visibleLineNumbers.last?.number == number,
+                  "Return scrolls the newly numbered line \(number) into view before another event")
+        }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: (editor.layoutManager?.extraLineFragmentRect.minY ?? 0)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        check(editor.visibleLineNumbers.last?.number == 1204, "the trailing empty row is numbered immediately when scrolled into view")
+    } else { check(false, "the Return event can be constructed") }
     show("edit", "Subject\nBody")
     check(grid.textStartX == narrow, "switching back to a short task restores the reserved character columns")
     editor.setMode(.insert)
