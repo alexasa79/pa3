@@ -227,7 +227,7 @@ func runNoteManagerTests() async -> [String] {
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["notes: missing window"] }
         defer { window.orderOut(nil); model.stopMonitoring() }
         check(window.title == "PA3 Notes", "notes window uses PA3 Notes title")
-        manager.present()
+        manager.present(forTesting: true)
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(80))
         model.activatePane(.tasks)

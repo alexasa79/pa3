@@ -675,21 +675,29 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    func present() {
+    func present(forTesting: Bool = false) {
         isPresented = true
         model.start()
         if keyMonitor == nil, let window = window as? TaskNavigationWindow {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
                 guard let window, event.window === window || event.window?.sheetParent === window,
-                      window.isKeyWindow || window.attachedSheet?.isKeyWindow == true else { return event }
+                      window.hasTaskKeyboardFocus || window.attachedSheet?.isKeyWindow == true else { return event }
                 return window.handleTaskKey(event) ? nil : event
             }
         }
         if window?.isMiniaturized == true {
             window?.deminiaturize(nil)
         }
-        showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if forTesting {
+            // AppKit still needs an ordered window for first responders and sheets.
+            window?.alphaValue = 0
+            window?.ignoresMouseEvents = true
+            (window as? TaskNavigationWindow)?.usesBackgroundTestFocus = true
+            window?.makeKeyAndOrderFront(nil)
+        } else {
+            showWindow(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         if let window = window as? TaskNavigationWindow {
             window.focusActivePane()
             Task { @MainActor in
@@ -703,6 +711,14 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
     func hide() {
         isPresented = false
         window?.orderOut(nil)
+    }
+
+    func window(_ window: NSWindow, willPositionSheet sheet: NSWindow, using rect: NSRect) -> NSRect {
+        if window.alphaValue == 0 {
+            sheet.alphaValue = 0
+            sheet.ignoresMouseEvents = true
+        }
+        return rect
     }
 
     func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {

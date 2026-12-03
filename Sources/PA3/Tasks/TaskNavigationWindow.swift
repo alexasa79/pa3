@@ -5,7 +5,14 @@ import AppKit
 @MainActor
 final class TaskNavigationWindow: NSWindow {
     weak var model: TaskManagerModel?
+    var usesBackgroundTestFocus = false
     private var pendingDeleteID: String?
+
+    var hasTaskKeyboardFocus: Bool {
+        // Fixtures send events directly and exercise focus-dependent UI without
+        // claiming the desktop's keyboard focus.
+        isKeyWindow || (usesBackgroundTestFocus && isVisible && attachedSheet == nil)
+    }
 
     func focusActivePane() {
         guard let model, isVisible, attachedSheet == nil, model.loaded else { return }

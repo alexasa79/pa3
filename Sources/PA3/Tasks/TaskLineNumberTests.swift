@@ -25,6 +25,8 @@ func runTaskLineNumberTests() -> [String] {
     scroll.documentView = editor
     let grid = editor.textGrid
     window.contentView = scroll
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(editor)
     defer { window.orderOut(nil) }

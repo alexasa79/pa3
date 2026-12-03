@@ -507,7 +507,7 @@ private func runTaskSearchInteractionTests() async -> [String] {
         let manager = TaskManagerWindow(model: model)
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["task search ui: missing window"] }
         defer { window.orderOut(nil); model.stopMonitoring() }
-        manager.present()
+        manager.present(forTesting: true)
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(80))
 
@@ -617,7 +617,7 @@ private func runTaskListScrollingTests() async -> [String] {
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["task scrolling: missing window"] }
         defer { window.orderOut(nil); model.stopMonitoring() }
         window.setContentSize(NSSize(width: 1240, height: 480))
-        manager.present()
+        manager.present(forTesting: true)
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(120))
         window.contentView?.layoutSubtreeIfNeeded()
@@ -739,7 +739,7 @@ private func runTaskListScrollingTests() async -> [String] {
         if let restoredWindow = restoredManager.window as? TaskNavigationWindow {
             defer { restoredWindow.orderOut(nil); restoredModel.stopMonitoring() }
             restoredWindow.setContentSize(NSSize(width: 1240, height: 480))
-            restoredManager.present()
+            restoredManager.present(forTesting: true)
             restoredWindow.contentView?.layoutSubtreeIfNeeded()
             try? await Task.sleep(for: .milliseconds(150))
             restoredWindow.contentView?.layoutSubtreeIfNeeded()
@@ -806,7 +806,7 @@ private func runTaskNavigationTests() async -> [String] {
         let manager = TaskManagerWindow(model: model)
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["task navigation: missing window router"] }
         defer { window.orderOut(nil); model.stopMonitoring() }
-        manager.present()
+        manager.present(forTesting: true)
         await settle()
         func event(_ key: String = "", code: UInt16 = 0, flags: NSEvent.ModifierFlags = []) -> NSEvent {
             NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
@@ -826,14 +826,6 @@ private func runTaskNavigationTests() async -> [String] {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             await settle()
-        }
-        func makeCursorWindowKey() async {
-            guard !window.isKeyWindow else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-            for _ in 0..<200 where !window.isKeyWindow {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
         }
         check((window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.projects", "initial native focus is the project pane")
         press("j"); await settle()
@@ -896,7 +888,6 @@ private func runTaskNavigationTests() async -> [String] {
         check(model.activePane == .description && window.firstResponder === model.editor, "Right focuses the selected description (pane: \(model.activePane), responder: \(String(describing: window.firstResponder)), editor: \(String(describing: model.editor)))")
         check(model.editor?.layoutManager?.delegate === model.editor?.textGrid
               && model.editor?.enclosingScrollView?.rulersVisible == false, "the task description uses shared grid columns for line numbers")
-        await makeCursorWindowKey()
         if let editor = model.editor, let cursor = editor.normalCursorRect {
             check(cursor.width > 5 && cursor.height > cursor.width && !editor.shouldDrawInsertionPoint,
                   "Normal uses a character-width block and disables AppKit's blinking caret")
@@ -905,19 +896,10 @@ private func runTaskNavigationTests() async -> [String] {
                 editor.cacheDisplay(in: editor.bounds, to: bitmap)
                 return bitmap.representation(using: .png, properties: [:])
             }
-            var stableRender = false
-            for _ in 0..<3 {
-                await makeCursorWindowKey()
-                guard window.isKeyWindow else { break }
-                let beforeBlink = renderedEditor()
-                try await Task.sleep(for: .milliseconds(650))
-                // Losing desktop focus legitimately hides the cursor.
-                guard window.isKeyWindow else { continue }
-                stableRender = beforeBlink != nil && renderedEditor() == beforeBlink
-                break
-            }
-            check(stableRender, "the rendered Normal cursor stays visible across a blink interval while focused")
-            await makeCursorWindowKey()
+            let beforeBlink = renderedEditor()
+            try await Task.sleep(for: .milliseconds(650))
+            check(beforeBlink != nil && renderedEditor() == beforeBlink,
+                  "the rendered Normal cursor stays visible across a blink interval while focused")
             let normal = renderedEditor()
             let hasNormalCursor = editor.normalCursorRect != nil
             try? normal?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("pa3-task-normal-cursor.png"))
@@ -1008,7 +990,6 @@ private func runTaskNavigationTests() async -> [String] {
               "typing and Command-S leave the database unchanged in Insert mode")
         model.edit(""); await settle()
         press(code: 53); await settle()
-        await makeCursorWindowKey()
         check(model.activePane == .description && model.editor?.normalCursorRect != nil,
               "an empty description also shows the Normal block after Escape (key: \(window.isKeyWindow), focused: \(window.firstResponder === model.editor), editable: \(model.editor?.isEditable == true), mode: \(model.editorMode))")
         window.sendEvent(event("i", code: 34))
@@ -1043,7 +1024,7 @@ private func runTaskNavigationTests() async -> [String] {
             check(window.handleTaskKey(event("Q", code: 12, flags: .shift)), "plain Q closes from \(pane)")
             await waitForClose()
             check(!window.isVisible && model.activePane == pane, "plain Q hides only the window and remembers \(pane)")
-            manager.present(); await settle()
+            manager.present(forTesting: true); await settle()
             let responderMatches = pane == .description ? window.firstResponder === model.editor
                 : (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.\(pane.rawValue)"
             check(model.activePane == pane && responderMatches && model.editorMode != .dictation, "reopening restores native focus in \(pane) without dictation")
@@ -1083,17 +1064,17 @@ private func runTaskNavigationTests() async -> [String] {
         await waitForClose()
         NSApp.mainMenu = originalMenu
         check(!window.isVisible && !probe.invoked, "application event routing closes Tasks before the Quit menu can run (visible: \(window.isVisible), quit: \(probe.invoked), error: \(model.errorMessage))")
-        manager.present(); await settle()
+        manager.present(forTesting: true); await settle()
         NSApp.sendEvent(event("w", flags: .command)); await waitForClose()
         check(!window.isVisible, "Command-W also closes only the task window through application routing")
-        manager.present(); await settle()
+        manager.present(forTesting: true); await settle()
         window.sendEvent(event("i", code: 34))
         window.sendEvent(event("q", code: 12))
         let closingDraft = model.draft
         NSApp.sendEvent(event("w", flags: .command)); await waitForClose()
         check(try await store.load().tasks.first { $0.id == model.selectedTaskID }?.body == closingDraft,
               "closing from Insert finishes the edit and saves its draft")
-        manager.present(); await settle()
+        manager.present(forTesting: true); await settle()
         model.beginDictation(); await settle()
         controller.handleTranscription(TranscriptionUpdate(text: "Discard this speech.", language: "en"))
         model.discardDraftAndReload(); await settle()

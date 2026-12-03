@@ -229,7 +229,8 @@ final class TaskModalTextView: NSTextView {
 
     var normalCursorRect: NSRect? {
         guard mode == .normal, isEditable, !hasMarkedText(), selectedRange().length == 0,
-              let window, window.isKeyWindow, window.firstResponder === self else { return nil }
+              let window, window.firstResponder === self,
+              (window as? TaskNavigationWindow)?.hasTaskKeyboardFocus ?? window.isKeyWindow else { return nil }
         let source = string as NSString
         let location = min(selectedRange().location, source.length)
         let caret = firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: nil)

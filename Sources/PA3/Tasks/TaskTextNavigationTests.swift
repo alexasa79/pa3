@@ -18,6 +18,8 @@ func runTaskTextNavigationTests() -> [String] {
     editor.textContainer?.widthTracksTextView = true
     scroll.documentView = editor
     window.contentView = scroll
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(editor)
     defer { window.orderOut(nil) }
