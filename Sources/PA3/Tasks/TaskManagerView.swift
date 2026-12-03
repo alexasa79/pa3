@@ -634,6 +634,7 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
     private(set) var isPresented = false
     private var keyMonitor: Any?
     private var closing = false
+    private var frameAtClose: NSRect?
 
     init(model: TaskManagerModel) {
         self.model = model
@@ -643,14 +644,14 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 900, height: 480)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
-        if !window.setFrameUsingName(model.kind.frameAutosaveName) {
-            window.center()
-        }
-        window.setFrameAutosaveName(model.kind.frameAutosaveName)
         let hosting = NSHostingView(rootView: TaskManagerView(model: model))
         hosting.sizingOptions = []
         window.contentView = hosting
         super.init(window: window)
+        if !window.setFrameUsingName(model.kind.frameAutosaveName) {
+            window.center()
+        }
+        window.setFrameAutosaveName(model.kind.frameAutosaveName)
         window.model = model
         model.onFocusRequested = { [weak window] in
             Task { @MainActor in
@@ -696,6 +697,10 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
             window?.makeKeyAndOrderFront(nil)
         } else {
             showWindow(nil)
+            if let frame = frameAtClose {
+                window?.setFrame(frame, display: true)
+                frameAtClose = nil
+            }
             NSApp.activate(ignoringOtherApps: true)
         }
         if let window = window as? TaskNavigationWindow {
@@ -731,6 +736,10 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
         Task {
             defer { closing = false }
             if await model.prepareToClose() {
+                frameAtClose = sender.frame
+                if sender.alphaValue != 0 {
+                    sender.saveFrame(usingName: model.kind.frameAutosaveName)
+                }
                 hide()
                 if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
                 onClose?()
