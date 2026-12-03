@@ -60,42 +60,36 @@ func runTaskTextNavigationTests() -> [String] {
         let restoredWidth = editor.string.components(separatedBy: "\n")[1].count
         check(restoredWidth == 119, "\(mode) reflow is a single undo step, got \(restoredWidth)")
     }
-    let exactly100 = String(repeating: "word ", count: 19) + "words\ncontinues here"
-    check(TaskParagraphReflow.edit(in: exactly100, at: exactly100.utf16.count)?.width == 120,
-          "a 100-column paragraph advances to 120 from the end of the document")
-    let wrappedAt80 = String(repeating: "word ", count: 16).dropLast() + "\n"
-        + String(repeating: "word ", count: 15) + "word."
-    let wrappedAt100 = String(repeating: "word ", count: 20).dropLast() + "\n"
-        + String(repeating: "word ", count: 11) + "word."
+    let originalDevspace = """
+    Once configured a devspace, the command `devspaces list` should show it.
+    To connect to a devspace session use `ssh <SESSION ID>` where <SESSION ID> is available from the list of devspaces.
+    """
+    let wrappedDevspace = """
+    Once configured a devspace, the command `devspaces list` should show it. To
+    connect to a devspace session use `ssh <SESSION ID>` where <SESSION ID> is
+    available from the list of devspaces.
+    """
     for mode in [TaskEditorMode.normal, .insert] {
-        editor.display(documentID: "already-wrapped-\(mode)", body: String(wrappedAt80))
+        editor.display(documentID: "devspace-reflow-\(mode)", body: originalDevspace)
         editor.setMode(mode)
+        let secondLine = (originalDevspace as NSString).range(of: "To connect").location
+        editor.setSelectedRange(NSRange(location: secondLine, length: 0))
         press(12, flags: .option, text: "q")
-        check(editor.string == wrappedAt100 && editor.mode == mode,
-              "\(mode) first Option-Q advances an already wrapped 79-character line to the 100-column ruler")
+        check(editor.string == wrappedDevspace && editor.mode == mode,
+              "\(mode) first Option-Q starts at 80 regardless of the original line width")
+
+        editor.display(documentID: "already-wrapped-\(mode)", body: wrappedDevspace)
+        editor.setMode(mode)
+        let couldUndo = editor.undoManager?.canUndo
+        press(12, flags: .option, text: "q")
+        check(editor.string == wrappedDevspace && editor.undoManager?.canUndo == couldUndo,
+              "\(mode) first Option-Q uses 80 even when the paragraph is already wrapped there")
+        press(12, flags: .option, text: "q")
+        check(editor.string != wrappedDevspace, "\(mode) second Option-Q advances after an unchanged wrap")
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        press(12, flags: .option, text: "q")
+        check(editor.string == wrappedDevspace, "\(mode) moving the caret restarts the cycle at 80")
     }
-    check(TaskParagraphReflow.edit(in: String(wrappedAt100), at: 0)?.width == 120,
-          "an already wrapped 99-character line advances to the 120-column ruler")
-    for length in [83, 84] {
-        let original = String(repeating: "word ", count: 15) + String(repeating: "x", count: length - 75)
-        let reflowed = String(repeating: "word ", count: 15).dropLast() + "\n"
-            + String(repeating: "x", count: length - 75)
-        for mode in [TaskEditorMode.normal, .insert] {
-            editor.display(documentID: "skip-ruler-\(length)-\(mode)", body: original)
-            editor.setMode(mode)
-            press(12, flags: .option, text: "q")
-            check(editor.string == reflowed && editor.mode == mode,
-                  "\(mode) skips unchanged 100 and 120 targets for a \(length)-column paragraph")
-            press(12, flags: .option, text: "q")
-            check(editor.string == original && editor.mode == mode,
-                  "\(mode) advances to 100 on the next press")
-            press(12, flags: .option, text: "q")
-            check(editor.string == reflowed && editor.mode == mode,
-                  "\(mode) skips an unchanged target during a repeated cycle")
-        }
-    }
-    check(TaskParagraphReflow.edit(in: "Short paragraph", at: 0) == nil,
-          "reflow stops when all three targets produce identical text")
     let quote = "> - [ ] " + prose + "\n> - [ ] Next\nOutside the quote"
     let quoteEdit = TaskParagraphReflow.edit(in: quote, at: 10)
     check(quoteEdit?.text.hasPrefix("> - [ ] ") == true && quoteEdit?.text.contains("\n>       word") == true

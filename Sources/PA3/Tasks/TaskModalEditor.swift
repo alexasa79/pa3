@@ -98,6 +98,7 @@ final class TaskModalTextView: NSTextView {
     private var histories: [String: UndoManager] = [:]
     private var documentTexts: [String: String] = [:]
     private var groupedInsertion = false
+    private var lastReflow: (cursor: Int, rulerIndex: Int)?
     var onChange: ((String) -> Void)?
     var onMode: ((TaskEditorMode) -> Void)?
     var onDictation: (() -> Void)?
@@ -109,6 +110,7 @@ final class TaskModalTextView: NSTextView {
     @discardableResult
     func display(documentID id: String?, body: String) -> Bool {
         guard id != documentID || body != string else { return false }
+        lastReflow = nil
         let switching = id != documentID
         if let documentID { documentTexts[documentID] = string }
         // Rendering a document must not publish a mode change back into SwiftUI.
@@ -826,7 +828,16 @@ final class TaskModalTextView: NSTextView {
               isEditable, mode != .dictation, !hasMarkedText() else { return false }
         pending = ""; pendingCount = 1; countText = ""
         let cursor = selectedRange().location
-        guard let edit = TaskParagraphReflow.edit(in: string, at: cursor) else { return true }
+        let rulers = TaskParagraphReflow.rulers
+        let rulerIndex: Int
+        if let previous = lastReflow, previous.cursor == cursor {
+            rulerIndex = (previous.rulerIndex + 1) % rulers.count
+        } else {
+            rulerIndex = 0
+        }
+        defer { lastReflow = (selectedRange().location, rulerIndex) }
+        guard let edit = TaskParagraphReflow.edit(in: string, at: cursor, width: rulers[rulerIndex]),
+              (string as NSString).substring(with: edit.range) != edit.text else { return true }
         let inserting = mode == .insert
         if inserting {
             finishInsertCapture()

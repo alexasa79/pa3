@@ -7,7 +7,6 @@ enum TaskParagraphReflow {
         let range: NSRange
         let text: String
         let cursor: Int
-        let width: Int
     }
 
     private static let prefix = try! NSRegularExpression(
@@ -33,7 +32,7 @@ enum TaskParagraphReflow {
         }
     }
 
-    static func edit(in text: String, at cursor: Int) -> Edit? {
+    static func edit(in text: String, at cursor: Int, width: Int = rulers[0]) -> Edit? {
         let source = text as NSString
         guard source.length > 0, cursor <= source.length else { return nil }
         if cursor == source.length, source.lineRange(for: NSRange(location: cursor, length: 0)).length == 0 {
@@ -97,8 +96,6 @@ enum TaskParagraphReflow {
         let opening = lines[first]
         // Four columns of initial indentation form a Markdown code block.
         guard opening.quoteDepth > 0 || !opening.marker.isEmpty || columns(opening.base) < 4 else { return nil }
-        let extent = paragraph.map { columns(source.substring(with: $0.range)) }.max() ?? 0
-        let firstRuler = rulers.firstIndex { $0 > extent } ?? 0
         let firstPrefix = opening.base + opening.marker
         let continuation = opening.base + String(repeating: " ", count: columns(firstPrefix) - columns(opening.base))
         let separator = first < last
@@ -107,65 +104,55 @@ enum TaskParagraphReflow {
             : newline(near: lines[last].range, in: source)
 
         let range = NSUnionRange(opening.range, lines[last].range)
-        func wrap(to width: Int) -> Edit? {
-            var result = firstPrefix
-            var lineWidth = columns(result)
-            var hasWord = false
-            var newCursor: Int?
-            var outputOffset = result.utf16.count
-            var spanIndex = 0
-            for line in paragraph {
-                let escapedBreak = line.hardBreak == "\\" ? 1 : 0
-                let content = NSRange(location: line.range.location + line.prefixLength,
-                                      length: line.range.length - line.prefixLength - escapedBreak)
-                var ranges: [NSRange] = []
-                for match in words.matches(in: text, range: content) {
-                    let word = match.range
-                    while spanIndex < inline.count, NSMaxRange(inline[spanIndex]) <= word.location { spanIndex += 1 }
-                    if let previous = ranges.last, spanIndex < inline.count,
-                       inline[spanIndex].location < word.location,
-                       NSMaxRange(previous) > inline[spanIndex].location {
-                        ranges[ranges.count - 1] = NSUnionRange(previous, word)
-                    } else {
-                        ranges.append(word)
-                    }
-                }
-                for range in ranges {
-                    let word = source.substring(with: range)
-                    if hasWord {
-                        let join: String
-                        if columns(word, startingAt: lineWidth + 1) > width {
-                            join = separator + continuation
-                            lineWidth = columns(continuation)
-                        } else {
-                            join = " "
-                            lineWidth += 1
-                        }
-                        result += join
-                        outputOffset += join.utf16.count
-                    }
-                    if newCursor == nil, cursor < NSMaxRange(range) {
-                        newCursor = outputOffset + max(0, cursor - range.location)
-                    }
-                    result += word
-                    outputOffset += range.length
-                    lineWidth = columns(word, startingAt: lineWidth)
-                    hasWord = true
+        var result = firstPrefix
+        var lineWidth = columns(result)
+        var hasWord = false
+        var newCursor: Int?
+        var outputOffset = result.utf16.count
+        var spanIndex = 0
+        for line in paragraph {
+            let escapedBreak = line.hardBreak == "\\" ? 1 : 0
+            let content = NSRange(location: line.range.location + line.prefixLength,
+                                  length: line.range.length - line.prefixLength - escapedBreak)
+            var ranges: [NSRange] = []
+            for match in words.matches(in: text, range: content) {
+                let word = match.range
+                while spanIndex < inline.count, NSMaxRange(inline[spanIndex]) <= word.location { spanIndex += 1 }
+                if let previous = ranges.last, spanIndex < inline.count,
+                   inline[spanIndex].location < word.location,
+                   NSMaxRange(previous) > inline[spanIndex].location {
+                    ranges[ranges.count - 1] = NSUnionRange(previous, word)
+                } else {
+                    ranges.append(word)
                 }
             }
-            guard hasWord else { return nil }
-            result += lines[last].hardBreak
-            return Edit(range: range, text: result,
-                        cursor: opening.range.location + (newCursor ?? outputOffset), width: width)
+            for range in ranges {
+                let word = source.substring(with: range)
+                if hasWord {
+                    let join: String
+                    if columns(word, startingAt: lineWidth + 1) > width {
+                        join = separator + continuation
+                        lineWidth = columns(continuation)
+                    } else {
+                        join = " "
+                        lineWidth += 1
+                    }
+                    result += join
+                    outputOffset += join.utf16.count
+                }
+                if newCursor == nil, cursor < NSMaxRange(range) {
+                    newCursor = outputOffset + max(0, cursor - range.location)
+                }
+                result += word
+                outputOffset += range.length
+                lineWidth = columns(word, startingAt: lineWidth)
+                hasWord = true
+            }
         }
-
-        let original = source.substring(with: range)
-        for offset in rulers.indices {
-            let width = rulers[(firstRuler + offset) % rulers.count]
-            guard let edit = wrap(to: width) else { return nil }
-            if edit.text != original { return edit }
-        }
-        return nil
+        guard hasWord else { return nil }
+        result += lines[last].hardBreak
+        return Edit(range: range, text: result,
+                    cursor: opening.range.location + (newCursor ?? outputOffset))
     }
 
     private static func newline(near range: NSRange, in source: NSString) -> String {
