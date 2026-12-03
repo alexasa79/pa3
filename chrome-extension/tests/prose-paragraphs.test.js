@@ -1,6 +1,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {hasReadableText, isLinkedProse, inlineRuns} = require('../prose_paragraphs');
+const {hasReadableText, isLinkedProse, inlineRuns, isHidden} = require('../prose_paragraphs');
+
+test('computed screen-reader clipping hides nested labels without hiding visible clipped or tiny text', () => {
+  const clipped = {position:'absolute', width:'1px', height:'1px', overflowX:'hidden', overflowY:'hidden', clipPath:'inset(50%)'};
+  const element = (style, parentElement = null) => ({
+    parentElement, closest:()=>null, ownerDocument:{defaultView:{getComputedStyle:()=>style}}
+  });
+  assert.equal(isHidden(element({}, element(clipped))), true);
+  assert.equal(isHidden(element({...clipped, clipPath:'none'})), false);
+  assert.equal(isHidden(element({...clipped, clipPath:'inset(10%)'})), false);
+  assert.equal(isHidden(element({...clipped, width:'50px', clipPath:'inset(50% 0% 0%)'})), false);
+});
 
 test('short semantic paragraphs and multilingual sentences remain readable', () => {
   for (const text of ['No.', 'כן.', '你好。', 'はい', '好的', '한국어']) assert.equal(hasReadableText(text), true, text);

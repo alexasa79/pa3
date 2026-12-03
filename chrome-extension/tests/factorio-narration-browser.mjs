@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 export async function checkFactorioNarration(call) {
+  await call('Emulation.setFocusEmulationEnabled', {enabled:true});
   const fixture = await readFile(new URL('./fixtures/factorio-447.html', import.meta.url), 'utf8');
   const result = await call('Runtime.evaluate', {expression:`(() => {
     const root = document.createElement('section');
@@ -18,11 +19,32 @@ export async function checkFactorioNarration(call) {
       }
       return {visible:p.textContent.replace(/\\s+/g,' ').trim(), jobs};
     });
+    const style = document.createElement('style');
+    style.textContent = '.visually-hidden-always, .focus-label:not(:focus):not(:active) { border: none!important; clip-path: inset(50%)!important; height: 1px!important; margin: 0!important; overflow: hidden!important; padding: 0!important; position: absolute!important; white-space: nowrap!important; width: 1px!important; }';
+    document.head.appendChild(style);
+    const linkParagraph = document.createElement('p');
+    linkParagraph.innerHTML = 'Read the <a href="#docs" target="_blank">docs<span class="visually-hidden-always"><b> opens in a new tab</b></span></a> and the <a href="#guide">guide</a><span class="focus-label" tabindex="0"> (keyboard hint)</span>.';
+    root.appendChild(linkParagraph);
+    const text = mathTest.getFullText(linkParagraph);
+    const ranges = ReedahSentence.buildSentenceRanges(text);
+    mathTest.highlightSentence(linkParagraph, ranges[0]);
+    const highlighted = mathTest.state.currentHighlightEntries.map(entry => entry.text ?? entry.span.textContent).join('');
+    mathTest.clearHighlight();
+    const label = linkParagraph.querySelector('.focus-label');
+    label.focus();
+    if (!label.matches(':focus')) throw Error('Could not focus the test label');
+    const focused = mathTest.getFullText(linkParagraph);
+    const jobs = ReedahNativeRequestBuilder.buildNarrationJobs(text);
     root.remove();
-    return results;
+    style.remove();
+    return {results, link:{text, highlighted, focused, spoken:jobs.map(job => job.text).join(' ').trim()}};
   })()`, returnByValue:true});
+  await call('Emulation.setFocusEmulationEnabled', {enabled:false});
   assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails));
-  const paragraphs = result.result.value;
+  const {results:paragraphs,link} = result.result.value;
+  const visibleLinkText = 'Read the docs and the guide.';
+  assert.deepEqual(link, {text:visibleLinkText, spoken:visibleLinkText, highlighted:visibleLinkText,
+                        focused:'Read the docs and the guide (keyboard hint).'});
   assert.equal(paragraphs.length, 3);
   assert.deepEqual(paragraphs.flatMap(p => p.jobs.map(j => j.text.trim().split(/\s+/)[0])),
     ['It', 'Since', 'Being']);

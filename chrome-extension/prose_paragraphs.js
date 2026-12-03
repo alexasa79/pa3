@@ -126,6 +126,10 @@
       const style = node.ownerDocument.defaultView.getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' ||
           style.contentVisibility === 'hidden' || Number(style.opacity) === 0) return true;
+      // Screen-reader-only labels can keep a nonzero box while clipping away
+      // all visible content. Use the computed styles so arbitrary class names work.
+      if (style.position === 'absolute' && style.width === '1px' && style.height === '1px' &&
+          style.overflowX === 'hidden' && style.overflowY === 'hidden' && style.clipPath === 'inset(50%)') return true;
     }
     return false;
   }
