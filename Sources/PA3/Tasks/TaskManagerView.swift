@@ -11,6 +11,9 @@ private struct ProjectTreeRow: View {
     let branch: ProjectBranch
     @Binding var expanded: Set<String>
     let menu: (TaskProject) -> AnyView
+    let dropType: String
+    let moveItem: (String, String) -> Void
+    @State private var dropTargeted = false
 
     var body: some View {
         Group {
@@ -19,14 +22,30 @@ private struct ProjectTreeRow: View {
                     get: { expanded.contains(branch.id) },
                     set: { if $0 { expanded.insert(branch.id) } else { expanded.remove(branch.id) } }
                 )) {
-                    ForEach(children) { child in ProjectTreeRow(branch: child, expanded: $expanded, menu: menu) }
+                    ForEach(children) { child in
+                        ProjectTreeRow(branch: child, expanded: $expanded, menu: menu, dropType: dropType, moveItem: moveItem)
+                    }
                 } label: { label }
             } else { label }
         }.tag(branch.id)
     }
 
     private var label: some View {
-        Label(branch.project.name, systemImage: "folder").id(branch.id).contextMenu { menu(branch.project) }
+        Label(branch.project.name, systemImage: "folder")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .background(dropTargeted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .onDrop(of: [dropType], isTargeted: $dropTargeted) { providers in
+                guard providers.count == 1, let provider = providers.first,
+                      provider.hasItemConformingToTypeIdentifier(dropType) else { return false }
+                provider.loadDataRepresentation(forTypeIdentifier: dropType) { data, _ in
+                    guard let data, let id = String(data: data, encoding: .utf8) else { return }
+                    Task { @MainActor in moveItem(id, branch.id) }
+                }
+                return true
+            }
+            .id(branch.id)
+            .contextMenu { menu(branch.project) }
     }
 }
 
@@ -39,6 +58,7 @@ private enum TaskNameAction {
 
 struct TaskManagerView: View {
     @ObservedObject var model: TaskManagerModel
+    private var itemDragType: String { "com.local.pa3.\(model.kind.rawValue)-project-item" }
     @State private var nameAction: TaskNameAction = .category
     @State private var name = ""
     @State private var promptTitle = ""
@@ -152,7 +172,9 @@ struct TaskManagerView: View {
                         Section {
                             if !model.collapsedCategories.contains(category.id) {
                                 ForEach(branches(categoryID: category.id, parentID: nil)) { branch in
-                                    ProjectTreeRow(branch: branch, expanded: $model.expandedProjects, menu: { AnyView(projectMenu($0)) })
+                                    ProjectTreeRow(branch: branch, expanded: $model.expandedProjects,
+                                                   menu: { AnyView(projectMenu($0)) }, dropType: itemDragType,
+                                                   moveItem: { model.moveTask($0, projectID: $1) })
                                 }
                                 if !model.projects.contains(where: { $0.categoryID == category.id }) {
                                     Button("Add project…") { prompt("New project", action: .project(categoryID: category.id, parentID: nil)) }
@@ -294,6 +316,21 @@ struct TaskManagerView: View {
                                     }.font(.system(size: 11)).foregroundStyle(.secondary)
                                 }
                             }
+                            Spacer(minLength: 0)
+                            Image(systemName: "line.3.horizontal")
+                                .foregroundStyle(.secondary)
+                                .padding(4)
+                                .contentShape(Rectangle())
+                                .help("Drag to another project")
+                                .accessibilityLabel("Drag \(title) to another project")
+                                .onDrag {
+                                    let provider = NSItemProvider()
+                                    provider.registerDataRepresentation(forTypeIdentifier: itemDragType, visibility: .ownProcess) { completion in
+                                        completion(Data(task.id.utf8), nil)
+                                        return nil
+                                    }
+                                    return provider
+                                }
                         }.padding(.vertical, 4).tag(task.id).id(task.id)
                             .contextMenu {
                                 Menu("Move to project") {

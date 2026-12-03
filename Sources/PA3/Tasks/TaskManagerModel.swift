@@ -565,6 +565,8 @@ final class TaskManagerModel: ObservableObject {
     }
     func deleteProject(_ id: String) { perform { try await $0.deleteEmptyProject(id) } }
     func moveTask(_ id: String, projectID: String) {
+        guard !conflict, let source = tasks.first(where: { $0.id == id }),
+              source.projectID != projectID, projects.contains(where: { $0.id == projectID }) else { return }
         perform { [self] store in
             let updated = try await store.moveTask(id, projectID: projectID)
             if selectedTaskID == id { selectedTaskID = updated }
