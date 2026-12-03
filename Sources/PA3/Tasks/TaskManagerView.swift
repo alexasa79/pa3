@@ -7,8 +7,20 @@ private struct ProjectBranch: Identifiable {
     var children: [ProjectBranch]?
 }
 
+private struct ManagerRowSelection: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        content.listRowBackground(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(selected ? Color(nsColor: PaperTheme.selection) : .clear)
+        )
+    }
+}
+
 private struct ProjectTreeRow: View {
     let branch: ProjectBranch
+    let selectedID: String?
     @Binding var expanded: Set<String>
     let menu: (TaskProject) -> AnyView
     let dropType: String
@@ -23,11 +35,11 @@ private struct ProjectTreeRow: View {
                     set: { if $0 { expanded.insert(branch.id) } else { expanded.remove(branch.id) } }
                 )) {
                     ForEach(children) { child in
-                        ProjectTreeRow(branch: child, expanded: $expanded, menu: menu, dropType: dropType, moveItem: moveItem)
+                        ProjectTreeRow(branch: child, selectedID: selectedID, expanded: $expanded, menu: menu, dropType: dropType, moveItem: moveItem)
                     }
                 } label: { label }
             } else { label }
-        }.tag(branch.id)
+        }.tag(branch.id).modifier(ManagerRowSelection(selected: selectedID == branch.id))
     }
 
     private var label: some View {
@@ -172,7 +184,8 @@ struct TaskManagerView: View {
                         Section {
                             if !model.collapsedCategories.contains(category.id) {
                                 ForEach(branches(categoryID: category.id, parentID: nil)) { branch in
-                                    ProjectTreeRow(branch: branch, expanded: $model.expandedProjects,
+                                    ProjectTreeRow(branch: branch, selectedID: model.selectedProjectID,
+                                                   expanded: $model.expandedProjects,
                                                    menu: { AnyView(projectMenu($0)) }, dropType: itemDragType,
                                                    moveItem: { model.moveTask($0, projectID: $1) })
                                 }
@@ -293,6 +306,8 @@ struct TaskManagerView: View {
             ScrollViewReader { proxy in
                 List(selection: Binding(get: { model.selectedTaskID }, set: { model.selectTask($0) })) {
                     ForEach(filtered) { task in
+                        let selected = model.selectedTaskID == task.id
+                        let detailColor = selected ? Color(nsColor: PaperTheme.ink) : .secondary
                         let title = task.isUntitled ? model.kind.untitledTitle : task.subject
                         HStack(alignment: .top, spacing: 8) {
                             if model.kind.supportsTaskMetadata {
@@ -306,19 +321,19 @@ struct TaskManagerView: View {
                                     Text(timestamp)
                                         .font(.system(size: 10))
                                         .monospacedDigit()
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(detailColor)
                                         .lineLimit(1)
                                 }
                                 if model.kind.supportsTaskMetadata, (task.metadata.priority != nil || task.metadata.due != nil) {
                                     HStack(spacing: 6) {
-                                        if let priority = task.metadata.priority { priorityBadge(priority) }
+                                        if let priority = task.metadata.priority { priorityBadge(priority, selected: selected) }
                                         if let due = task.metadata.due { Text(due) }
-                                    }.font(.system(size: 11)).foregroundStyle(.secondary)
+                                    }.font(.system(size: 11)).foregroundStyle(detailColor)
                                 }
                             }
                             Spacer(minLength: 0)
                             Image(systemName: "line.3.horizontal")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(detailColor)
                                 .padding(4)
                                 .contentShape(Rectangle())
                                 .help("Drag to another project")
@@ -332,6 +347,7 @@ struct TaskManagerView: View {
                                     return provider
                                 }
                         }.padding(.vertical, 4).tag(task.id).id(task.id)
+                            .modifier(ManagerRowSelection(selected: selected))
                             .contextMenu {
                                 Menu("Move to project") {
                                     ForEach(model.projects) { project in
@@ -492,7 +508,7 @@ struct TaskManagerView: View {
         model.activePane == pane ? Color.accentColor.opacity(0.12) : .clear
     }
 
-    private func priorityBadge(_ priority: Int) -> some View {
+    private func priorityBadge(_ priority: Int, selected: Bool) -> some View {
         let tint: Color = switch priority {
         case 0: .red
         case 1: .orange
@@ -501,7 +517,7 @@ struct TaskManagerView: View {
         }
         return Text("P\(priority)")
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .foregroundStyle(tint)
+            .foregroundStyle(selected ? Color(nsColor: PaperTheme.ink) : tint)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -529,6 +545,7 @@ private struct TaskPanes: NSViewRepresentable {
         for (index, root) in [projects, tasks, editor].enumerated() {
             let host = TaskPaneHostingView(rootView: themed(root))
             host.identifier = NSUserInterfaceItemIdentifier("tasks.pane.\(TaskPane.allCases[index].rawValue)")
+            host.usesThemedSelection = index < 2
             host.sizingOptions = []
             host.frame = NSRect(x: x, y: 0, width: widths[index], height: 600)
             host.autoresizingMask = [.width, .height]
@@ -573,7 +590,29 @@ private struct TaskPanes: NSViewRepresentable {
 }
 
 private final class TaskPaneHostingView: NSHostingView<AnyView> {
+    var usesThemedSelection = false
+
     override var acceptsFirstResponder: Bool { true }
+
+    override func layout() {
+        super.layout()
+        // Keep native list selection while drawing its background with PaperTheme.
+        if usesThemedSelection {
+            suppressNativeSelection(in: self)
+        }
+    }
+
+    private func suppressNativeSelection(in view: NSView) {
+        if let table = view as? NSTableView {
+            if table.selectionHighlightStyle != .none {
+                table.selectionHighlightStyle = .none
+            }
+            return
+        }
+        for child in view.subviews {
+            suppressNativeSelection(in: child)
+        }
+    }
 }
 
 private struct TaskSearchField: NSViewRepresentable {
