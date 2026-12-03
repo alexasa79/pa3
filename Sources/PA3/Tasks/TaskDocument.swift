@@ -15,6 +15,9 @@ struct TaskProject: Identifiable, Equatable, Sendable {
 struct PersonalTask: Identifiable, Equatable, Sendable {
     let id: String
     let noteTimestamp: String?
+    let noteCreatedAt: Date?
+    var noteModifiedAt: Date?
+    var noteSize: Int?
     var projectID: String
     var body: String {
         didSet {
@@ -28,9 +31,13 @@ struct PersonalTask: Identifiable, Equatable, Sendable {
         Self.strippedTitle(from: body).isEmpty
     }
 
-    init(id: String, projectID: String, body: String, noteTimestamp: String? = nil) {
+    init(id: String, projectID: String, body: String, noteTimestamp: String? = nil,
+         noteCreatedAt: Date? = nil, noteModifiedAt: Date? = nil, noteSize: Int? = nil) {
         self.id = id
         self.noteTimestamp = noteTimestamp
+        self.noteCreatedAt = noteCreatedAt
+        self.noteModifiedAt = noteModifiedAt
+        self.noteSize = noteSize
         self.projectID = projectID
         self.body = body
         self.subject = Self.makeSubject(from: body)

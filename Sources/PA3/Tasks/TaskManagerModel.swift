@@ -4,6 +4,19 @@ import Foundation
 
 enum TaskPane: String, CaseIterable { case projects, tasks, description }
 
+enum NoteSort: String, CaseIterable {
+    case created, modified, size, name
+
+    var title: String {
+        switch self {
+        case .created: "Created"
+        case .modified: "Last Modified"
+        case .size: "Size"
+        case .name: "Name"
+        }
+    }
+}
+
 @MainActor
 final class TaskManagerModel: ObservableObject {
     let kind: WorkspaceKind
@@ -25,6 +38,9 @@ final class TaskManagerModel: ObservableObject {
     @Published private(set) var noteReadWarnings: [String] = []
     @Published private(set) var conflict = false
     @Published var showCompleted = false
+    @Published var noteSort: NoteSort {
+        didSet { preferences.set(noteSort.rawValue, forKey: prefKey("noteSort")) }
+    }
     @Published var search = ""
     @Published var isSearchingTasks = false
     @Published var showingShortcutHelp = false
@@ -65,6 +81,7 @@ final class TaskManagerModel: ObservableObject {
         self.workspaceDirectory = workspaceDirectory ?? WorkspaceStorage.directory(preferences: preferences)
         self.storageStatus = kind == .tasks ? "Opening task database…" : "Opening notes folder…"
         let prefix = kind.preferencesPrefix
+        noteSort = preferences.string(forKey: "\(prefix).noteSort").flatMap(NoteSort.init(rawValue:)) ?? .created
         activePane = preferences.string(forKey: "\(prefix).activePane").flatMap(TaskPane.init(rawValue:)) ?? .projects
         collapsedCategories = Set(preferences.stringArray(forKey: "\(prefix).collapsedCategories") ?? [])
         if let store {
@@ -105,7 +122,31 @@ final class TaskManagerModel: ObservableObject {
     }
 
     var visibleTasks: [PersonalTask] {
-        TaskSearch.filter(projectTasks, query: search)
+        let matches = TaskSearch.filter(projectTasks, query: search)
+        return kind == .notes ? sortedNotes(matches) : matches
+    }
+
+    private func sortedNotes(_ notes: [PersonalTask]) -> [PersonalTask] {
+        notes.sorted { lhs, rhs in
+            switch noteSort {
+            case .created:
+                if lhs.noteCreatedAt != rhs.noteCreatedAt {
+                    return (lhs.noteCreatedAt ?? .distantPast) > (rhs.noteCreatedAt ?? .distantPast)
+                }
+            case .modified:
+                if lhs.noteModifiedAt != rhs.noteModifiedAt {
+                    return (lhs.noteModifiedAt ?? .distantPast) > (rhs.noteModifiedAt ?? .distantPast)
+                }
+            case .size:
+                if lhs.noteSize != rhs.noteSize { return (lhs.noteSize ?? -1) > (rhs.noteSize ?? -1) }
+            case .name:
+                let lhsName = lhs.isUntitled ? kind.untitledTitle : lhs.subject
+                let rhsName = rhs.isUntitled ? kind.untitledTitle : rhs.subject
+                let order = lhsName.localizedStandardCompare(rhsName)
+                if order != .orderedSame { return order == .orderedAscending }
+            }
+            return lhs.id.localizedStandardCompare(rhs.id) == .orderedDescending
+        }
     }
 
     var visibleProjects: [TaskProject] {
@@ -364,7 +405,7 @@ final class TaskManagerModel: ObservableObject {
     private func defaultTaskID(for projectID: String?) -> String? {
         guard let projectID else { return nil }
         if !kind.supportsTaskMetadata {
-            return tasks.first { $0.projectID == projectID }?.id
+            return sortedNotes(tasks.filter { $0.projectID == projectID }).first?.id
         }
         return tasks.first { $0.projectID == projectID && !$0.metadata.done }?.id
             ?? (showCompleted ? tasks.first { $0.projectID == projectID }?.id : nil)
@@ -422,6 +463,13 @@ final class TaskManagerModel: ObservableObject {
                 do {
                     try await store.saveTask(id, body: body, expectedBody: expected)
                     savedBody = body
+                    if let noteStore = store as? NoteDirectoryStore {
+                        let attributes = await noteStore.savedNoteAttributes(id)
+                        if let index = tasks.firstIndex(where: { $0.id == id }) {
+                            tasks[index].noteModifiedAt = attributes.modified ?? tasks[index].noteModifiedAt
+                            tasks[index].noteSize = attributes.size ?? body.utf8.count
+                        }
+                    }
                     errorMessage = ""
                     let status = await store.status(selectedItemID: id)
                     storageStatus = dirty ? "Unsaved changes" : status

@@ -193,13 +193,25 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
                       c.year ?? 0, c.month ?? 0, c.day ?? 0, c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
     }
 
-    private static func noteTimestamp(for file: URL) -> String? {
+    private static let timestampParser: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
+        return formatter
+    }()
+
+    private static func noteCreation(for file: URL, fileDate: Date?) -> (label: String?, date: Date?) {
         let stem = file.deletingPathExtension().lastPathComponent
         if let match = stem.wholeMatch(of: /([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2})-([0-9]{2})-[0-9]{2}(?:-[0-9]+)*/) {
-            return "\(match.1) \(match.2):\(match.3)"
+            return ("\(match.1) \(match.2):\(match.3)",
+                    timestampParser.date(from: String(stem.prefix(19))) ?? fileDate)
         }
-        guard let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }
-        return created.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())
+        return (fileDate?.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()), fileDate)
+    }
+
+    func savedNoteAttributes(_ id: String) -> (modified: Date?, size: Int?) {
+        let attributes = try? url(for: id).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        return (attributes?.contentModificationDate, attributes?.fileSize)
     }
 
     private func nextTimestampFilename(in directory: URL, date: Date) -> String {
@@ -254,9 +266,7 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
         for fileURL in entries {
             let noteID = "\(projectID)/\(fileURL.lastPathComponent)"
             do {
-                let body = try readCoordinated(from: fileURL)
-                snapshot.tasks.append(PersonalTask(id: noteID, projectID: projectID, body: body,
-                                                   noteTimestamp: Self.noteTimestamp(for: fileURL)))
+                snapshot.tasks.append(try readNote(from: fileURL, id: noteID, projectID: projectID))
             } catch TaskStoreError.downloading {
                 snapshot.noteReadWarnings.append("\(noteID)\nDownloading from iCloud…")
             } catch {
@@ -366,12 +376,19 @@ actor NoteDirectoryStore: TaskWorkspaceStore {
 
     // MARK: - NSFileCoordinator wrappers
 
-    private func readCoordinated(from fileURL: URL) throws -> String {
+    private func readNote(from fileURL: URL, id: String, projectID: String) throws -> PersonalTask {
         try TaskDatabaseLocation.requireDownloaded(fileURL)
         var coordinationError: NSError?
-        var result: Result<String, Error>?
+        var result: Result<PersonalTask, Error>?
         NSFileCoordinator().coordinate(readingItemAt: fileURL, options: [], error: &coordinationError) { coordinatedURL in
-            result = Result { try String(contentsOf: coordinatedURL, encoding: .utf8) }
+            result = Result {
+                let body = try String(contentsOf: coordinatedURL, encoding: .utf8)
+                let attributes = try? coordinatedURL.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey])
+                let creation = Self.noteCreation(for: fileURL, fileDate: attributes?.creationDate)
+                return PersonalTask(id: id, projectID: projectID, body: body, noteTimestamp: creation.label,
+                                    noteCreatedAt: creation.date, noteModifiedAt: attributes?.contentModificationDate,
+                                    noteSize: attributes?.fileSize ?? body.utf8.count)
+            }
         }
         if let coordinationError { throw coordinationError }
         guard let result else { throw TaskStoreError.message("Could not read \(fileURL.lastPathComponent).") }

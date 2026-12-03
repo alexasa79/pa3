@@ -91,6 +91,39 @@ func runNoteStorageTests() async -> [String] {
         await model.refresh()
         check(model.tasks.first { $0.id == timestampedID }?.noteTimestamp == "2026-11-27 19:54",
               "a collision suffix preserves the original note timestamp")
+
+        let sortingProject = try await store.addProject(name: "Sorting", categoryID: "Work", parentID: nil)
+        let old = "\(sortingProject)/2026-01-01T12-00-00.md"
+        let middle = "\(sortingProject)/2026-01-02T12-00-00.md"
+        let newest = "\(sortingProject)/2026-01-03T12-00-00.md"
+        for (id, body, modified) in [(old, "# Zebra\nTest notes with the largest body", 10.0),
+                                     (middle, "# Alpha\nTest notes", 30.0),
+                                     (newest, "# Middle\nTest notes", 20.0)] {
+            let url = root.appendingPathComponent(id)
+            try Data(body.utf8).write(to: url)
+            try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: modified)], ofItemAtPath: url.path)
+        }
+        await model.refresh()
+        model.selectProject(sortingProject)
+        model.updateSearch("Test notes")
+        for (sort, ids) in [(NoteSort.created, [newest, middle, old]), (.modified, [middle, newest, old]),
+                            (.size, [old, newest, middle]), (.name, [middle, newest, old])] {
+            model.noteSort = sort
+            check(model.visibleTasks.map(\.id) == ids, "\(sort) orders the filtered note list")
+            check(model.selectedTaskID == newest, "\(sort) preserves the selection")
+        }
+        model.updateSearch("")
+        model.activatePane(.tasks, requestFocus: false)
+        model.moveSelection(1)
+        check(model.selectedTaskID == old, "keyboard navigation follows the sorted note list")
+        model.noteSort = .modified
+        model.edit("# Zebra\nSaved edit")
+        let savedSortedNote = await model.flush()
+        check(savedSortedNote && model.visibleTasks.first?.id == old, "saving updates the note's modified order")
+        model.noteSort = .size
+        check(model.visibleTasks.last?.id == old, "saving updates the note's size order")
+        let reopened = TaskManagerModel(kind: .notes, dictation: controller, store: store, preferences: preferences)
+        check(reopened.noteSort == .size, "note sort preference persists")
     } catch {
         failures.append("notes storage: unexpected error: \(error)")
     }

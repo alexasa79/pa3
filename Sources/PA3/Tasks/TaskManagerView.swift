@@ -232,6 +232,23 @@ struct TaskManagerView: View {
             HStack(spacing: 8) {
                 Text(model.selectedProject?.name ?? model.kind.headerTitle).font(.headline).lineLimit(1)
                 Spacer()
+                if model.kind == .notes {
+                    Menu {
+                        Picker("Sort by", selection: $model.noteSort) {
+                            ForEach(NoteSort.allCases, id: \.self) { sort in
+                                Text(sort.title).tag(sort)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    } label: {
+                        Label("Sort notes", systemImage: "arrow.up.arrow.down")
+                            .labelStyle(.iconOnly)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Sort notes by \(model.noteSort.title)")
+                    .disabled(model.selectedProjectID == nil)
+                }
                 Button {
                     model.activatePane(.tasks, requestFocus: false)
                     model.beginTaskSearch()
@@ -301,6 +318,9 @@ struct TaskManagerView: View {
                             proxy.scrollTo(id)
                             model.onScrollSelectionRequested?(.tasks)
                         }
+                    }
+                    .onChange(of: model.noteSort) { _, _ in
+                        if let id = model.selectedTaskID { proxy.scrollTo(id) }
                     }
                     .onAppear {
                         if let id = model.selectedTaskID {
