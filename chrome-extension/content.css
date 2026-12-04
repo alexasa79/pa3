@@ -140,13 +140,14 @@
 .reedah-controls {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: 40px;
   z-index: 2147483647;
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   align-items: center;
-  gap: 8px;
-  padding: 3px 4px;
-  border-radius: 999px;
+  gap: 4px 8px;
+  padding: 4px;
+  border-radius: 14px;
   background: rgba(41, 43, 41, 0.94);
   color: #faeedd;
   font-family: "Avenir Next", "Avenir", "Helvetica Neue", "Segoe UI", sans-serif;
@@ -171,9 +172,15 @@
   cursor: grabbing;
 }
 
-.reedah-controls__buttons {
+.reedah-controls__buttons,
+.reedah-controls__speed {
   display: flex;
   gap: 4px;
+}
+
+.reedah-controls__speed {
+  grid-column: 2;
+  justify-content: center;
 }
 
 .reedah-controls__btn {

@@ -6,8 +6,11 @@ export async function checkSentenceSeeking(call) {
   const scripts=await Promise.all(manifest.content_scripts[0].js.map(file=>readFile(new URL('../'+file,import.meta.url),'utf8')));
   await call('Page.navigate',{url:'about:blank'});
   await call('Runtime.evaluate',{expression:`document.body.innerHTML='<main><p id="spoken">First sentence here. Second sentence here. Third sentence here.</p></main>';`});
+  const css=await readFile(new URL('../content.css',import.meta.url),'utf8');
+  await call('Runtime.evaluate',{expression:`document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};`});
   const content=scripts.pop().replace(/\}\)\(\);\s*$/,`globalThis.seekTest={enable,disable,handleSessionMessage,state};})();`);
-  const loaded=await call('Runtime.evaluate',{expression:`globalThis.requests=[];globalThis.chrome={runtime:{onMessage:{addListener(){}},sendMessage(){},
+  const loaded=await call('Runtime.evaluate',{expression:`globalThis.requests=[];globalThis.savedRates=[];
+    globalThis.chrome={storage:{local:{set(items,done){savedRates.push(items.pa3Rate);done()}}},runtime:{onMessage:{addListener(){}},sendMessage(){},
     connect(){return {onMessage:{addListener(){}},onDisconnect:{addListener(){}},postMessage(m){requests.push(m)},disconnect(){}}}}};`
     +scripts.join('\n')+'\n'+content});
   assert.ok(!loaded.exceptionDetails,JSON.stringify(loaded.exceptionDetails));
@@ -44,8 +47,27 @@ export async function checkSentenceSeeking(call) {
     const expectedFocus={start:targets[2].start,end:targets[2].start+5};
     prev();await Promise.resolve();const previousOffset=first.offset;
     const starts=requests.filter(m=>m.type==='start'),consumed=requests.filter(m=>m.type==='consumed');
+    const [slower, resetSpeed, faster]=api.state.controls.speedButtons;
+    const toolbar=api.state.controls.el.getBoundingClientRect();
+    const navigation=api.state.controls.playPause.getBoundingClientRect();
+    const speedRects=[slower,resetSpeed,faster].map(button=>button.getBoundingClientRect());
+    const layout={
+      belowNavigation:speedRects.every(rect=>rect.top>=navigation.bottom),
+      sameRow:speedRects.every(rect=>rect.top===speedRects[0].top),
+      aboveBottomEdge:innerHeight-toolbar.bottom>=40,
+      inViewport:toolbar.top>=0 && toolbar.left>=0 && toolbar.right<=innerWidth
+    };
+    faster.click();
+    const speedBefore={pending:resetSpeed.textContent, active:first.currentRate};
+    ctx.currentTime+=1.1;
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    const speedAfter={label:resetSpeed.textContent, active:first.currentRate, focus:first.focusRange};
+    resetSpeed.click();
+    prev();await Promise.resolve();
+    const resetRate=first.currentRate;
+    slower.click();
     api.disable();
-    return {initial,pending,resumed,rewound,clockStatus,focus,expectedFocus,previousOffset,startCount:starts.length,
+    return {layout,speedBefore,speedAfter,resetRate,savedRates,initial,pending,resumed,rewound,clockStatus,focus,expectedFocus,previousOffset,startCount:starts.length,
       passageCount:starts[0].sentenceRanges.length,consumed:consumed.length,disposed:first.disposed};
   })()`,returnByValue:true,awaitPromise:true});
   assert.ok(!result.exceptionDetails,JSON.stringify(result.exceptionDetails));
@@ -56,8 +78,13 @@ export async function checkSentenceSeeking(call) {
   assert.deepEqual(data.rewound,{paused:false,offset:0});
   assert.match(data.clockStatus,/S 3\/3/);assert.equal(data.previousOffset,1.1);
   assert.deepEqual(data.focus,data.expectedFocus,'Streaming playback focus stays inside the current sentence');
+  assert.deepEqual(data.layout,{belowNavigation:true,sameRow:true,aboveBottomEdge:true,inViewport:true});
+  assert.deepEqual(data.speedBefore,{pending:'1.1×…',active:1});
+  assert.deepEqual(data.speedAfter,{label:'1.1×',active:1.1,focus:data.expectedFocus});
+  assert.equal(data.resetRate,1);
+  assert.deepEqual(data.savedRates,[1.1,1,0.9]);
   assert.equal(data.startCount,1);assert.equal(data.passageCount,1);assert.equal(data.consumed,0);assert.equal(data.disposed,true);
-  console.log('PASS: actual sentence controls, buffering/rapid clicks, pause-and-seek, audio-clock sentence counts and no paragraph regeneration.');
+  console.log('PASS: actual sentence and speed controls, buffering/rapid clicks, pause-and-seek, audio-clock sentence counts and no paragraph regeneration.');
   const crossing=await call('Runtime.evaluate',{expression:`(async()=>{
     document.body.innerHTML='<main><p id="oldest">Oldest sentence here.</p><p id="previous">First sentence here. Last sentence here.</p><p id="current">Current sentence here. Following sentence here.</p></main>';
     requests.length=0;

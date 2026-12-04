@@ -18,7 +18,7 @@
 
   // One continuous passage. Retain PCM so sentence controls can seek by word time.
   class StreamAudio {
-    constructor({getContext = context, estimatedDuration = 1, sourceLength = null, sentenceRanges = [], playbackRate = 1, budget = sharedBudget} = {}) {
+    constructor({getContext = context, estimatedDuration = 1, sourceLength = null, sentenceRanges = [], playbackRate = 1, adjustableRate = false, budget = sharedBudget} = {}) {
       this.getContext = getContext;
       this.estimatedDuration = Math.max(1, estimatedDuration);
       this.wordTimings = [];
@@ -37,6 +37,9 @@
       this.retainedBytes = 0;
       this.chunkCount = 0;
       this.outputSamples = 0;
+      this.segmentStart = 0;
+      this.rawChunks = adjustableRate ? [] : null;
+      this.requestedRate = playbackRate;
       this.stretcher = null;
       this.waiting = false;
       this.total = 0;
@@ -51,13 +54,17 @@
       this._rate = rate;
     }
     get playbackRate() { return this._rate; }
+    get currentRate() {
+      const time = this.currentTime;
+      return this.buffers.find(chunk => chunk.end > time + 1e-8)?.speed ?? this.playbackRate;
+    }
     get currentTime() {
       if (!this.playing || !this.ctx) return this.offset;
       const now = this.ctx.currentTime;
       for (const source of this.sources) {
         if (now < source.when) return source.start;
-        if (now < source.when + (source.end - source.start) / this.playbackRate) {
-          return source.start + (now - source.when) * this.playbackRate;
+        if (now < source.when + source.duration) {
+          return Math.min(source.end, source.start + (now - source.when) * source.speed);
         }
       }
       return this.sources.at(-1)?.end ?? this.offset;
@@ -129,23 +136,112 @@
       }
       if (this.total + pcm.length / message.sampleRate > 350) throw new Error('Sentence audio exceeds limit');
       if (this.sourceLength !== null) this.appendTimings(message.wordTimings, this.total + pcm.length / message.sampleRate);
-      this.stretcher ??= new TimeStretch(this.playbackRate);
-      this.total += pcm.length / message.sampleRate;
+      const start = Math.round(this.total * 24000);
+      if (this.rawChunks) {
+        this.retain(pcm.byteLength);
+        this.rawChunks.push({start, pcm});
+      }
+      this.total = (start + pcm.length) / 24000;
       this.chunkCount++;
-      this.store(this.stretcher.push(pcm));
+      this.render(pcm);
+      this.applyRequestedRate();
       this.schedule();
     }
-    store(pcm) {
-      if (!pcm.length) return;
-      this.budget.reserve(pcm.byteLength);
-      this.retainedBytes += pcm.byteLength;
-      const start = this.outputSamples / 24000 * this.playbackRate;
-      this.outputSamples += pcm.length;
-      this.buffers.push({pcm, rate:24000, start, end:this.outputSamples / 24000 * this.playbackRate});
+    retain(bytes) {
+      this.budget.reserve(bytes);
+      this.retainedBytes += bytes;
+    }
+    release(bytes) {
+      this.budget.release(bytes);
+      this.retainedBytes -= bytes;
+    }
+    render(pcm, final = false) {
+      this.stretcher ??= new TimeStretch(this.playbackRate);
+      const output = this.stretcher.push(pcm, final);
+      if (!output.length) return;
+      // At 1× the output aliases the retained source PCM.
+      const bytes = this.rawChunks && this.playbackRate === 1 ? 0 : output.byteLength;
+      this.retain(bytes);
+      const start = (this.segmentStart + this.outputSamples * this.playbackRate) / 24000;
+      this.outputSamples += output.length;
+      const end = Math.min(this.total, (this.segmentStart + this.outputSamples * this.playbackRate) / 24000);
+      this.buffers.push({pcm:output, rate:24000, start, end, speed:this.playbackRate, bytes});
+    }
+    requestRate(rate, {from = null} = {}) {
+      if (!this.rawChunks || !Number.isFinite(rate) || rate < 0.5 || rate > 2) {
+        throw new Error('Invalid narration speed change');
+      }
+      this.requestedRate = rate;
+      this.applyRequestedRate(from);
+      this.schedule();
+    }
+    applyRequestedRate(from = null) {
+      if (!this.rawChunks || (from === null && this.requestedRate === this.playbackRate)) return false;
+      const time = this.currentTime;
+      let boundary = from;
+      if (boundary === null) {
+        if (time === 0) boundary = 0;
+        else {
+          const location = this.currentSourceLocation;
+          const next = this.sentenceRanges.find(range => range.start > location);
+          if (next) {
+            boundary = this.wordTimings.find(word =>
+              word.location >= next.start && word.location < next.end && word.start > time)?.start ?? null;
+          }
+        }
+      }
+      if (boundary === null || boundary >= this.total) return false;
+      if (from !== null && this.buffers.every(chunk => chunk.end <= boundary || chunk.speed === this.requestedRate)
+          && this.requestedRate === this.playbackRate) return false;
+      const cut = Math.round(boundary * 24000);
+      const cutTime = cut / 24000;
+      if (!this.finished && (this.buffers.at(-1)?.end ?? 0) < cutTime) {
+        this.render(new Float32Array(0), true);
+      }
+      this.unscheduleAfter(cutTime);
+      while (this.buffers.at(-1)?.end > cutTime) {
+        const chunk = this.buffers.pop();
+        const keep = Math.max(0, Math.round((cutTime - chunk.start) * 24000 / chunk.speed));
+        this.release(chunk.bytes);
+        if (keep) {
+          const pcm = chunk.bytes ? chunk.pcm.slice(0, keep) : chunk.pcm.subarray(0, keep);
+          const bytes = chunk.bytes ? pcm.byteLength : 0;
+          this.retain(bytes);
+          this.buffers.push({...chunk, pcm, end:cutTime, bytes});
+          break;
+        }
+      }
+      this._rate = this.requestedRate;
+      this.segmentStart = cut;
+      this.outputSamples = 0;
+      this.stretcher = null;
+      for (const {start, pcm} of this.rawChunks) {
+        if (start + pcm.length > cut) this.render(pcm.subarray(Math.max(0, cut - start)));
+      }
+      if (this.finished) this.render(new Float32Array(0), true);
+      return true;
+    }
+    unscheduleAfter(boundary) {
+      while (this.sources.at(-1)?.start >= boundary) {
+        const source = this.sources.pop();
+        source.node.onended = null;
+        if (!source.ended) {
+          source.node.stop();
+          this.releaseSource(source);
+        }
+      }
+      const source = this.sources.at(-1);
+      if (!source || source.end <= boundary || source.ended) return;
+      const samples = Math.round((boundary - source.start) * 24000 / source.speed);
+      const clockRate = this.ctx.sampleRate ?? 24000;
+      const end = Math.round((source.when + samples / 24000) * clockRate) / clockRate;
+      source.node.stop(end);
+      source.duration = end - source.when;
+      source.end = boundary;
     }
     finish(count) {
       if (this.disposed || this.finished || count !== this.chunkCount || count === 0) throw new Error('Incomplete audio stream');
-      this.store(this.stretcher.push(new Float32Array(0), true));
+      this.render(new Float32Array(0), true);
       this.finished = true;
       this.schedule();
       this.checkEnded();
@@ -207,12 +303,12 @@
         }
         // Seeking through time-stretched chunks must use integral output sample
         // offsets; floating-point division can otherwise repeat/drop a sample.
-        const offsetSamples = Math.round(Math.max(0, cursor - chunk.start) / this.playbackRate * chunk.rate);
+        const offsetSamples = Math.round(Math.max(0, cursor - chunk.start) / chunk.speed * chunk.rate);
         const duration = (chunk.pcm.length - offsetSamples) / chunk.rate;
         const clockRate = this.ctx.sampleRate ?? chunk.rate;
         when = Math.round(when * clockRate) / clockRate;
         const endWhen = Math.round((when + duration) * clockRate) / clockRate;
-        const entry = {node, when, start:cursor, end:chunk.end, duration, ended:false, bytes:chunk.pcm.byteLength};
+        const entry = {node, when, start:cursor, end:chunk.end, duration, speed:chunk.speed, ended:false, bytes:chunk.pcm.byteLength};
         this.sources.push(entry);
         node.onended = () => {
           if (generation !== this.generation) return;
@@ -275,7 +371,7 @@
     }
     rewind() { this.seek(0); }
     dispose() {
-      this.pause(); this.disposed = true; this.buffers = []; this.stretcher = null;
+      this.pause(); this.disposed = true; this.buffers = []; this.rawChunks = null; this.stretcher = null;
       this.budget.release(this.retainedBytes); this.retainedBytes = 0;
       this.onended = this.onplaying = this.onwaiting = null;
     }

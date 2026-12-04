@@ -7,7 +7,7 @@ function setup(options = {}) {
     createBuffer(channels, count, rate) { return {duration:count/rate, copyToChannel() {}}; },
     createBufferSource() {
       const node = {playbackRate:{value:1}, connect() {}, disconnect() {},
-        start(when, offset) { this.when=when; this.offset=offset; }, stop() { this.stopped=true; }};
+        start(when, offset) { this.when=when; this.offset=offset; }, stop(when) { this.stopTime=when; this.stopped=true; }};
       nodes.push(node); return node;
     }};
   return {ctx, nodes, audio:new StreamAudio({getContext:()=>ctx, ...options})};
@@ -266,4 +266,57 @@ test('uncertain recognition keeps audio playing, holds focus and recovers on the
   assert.deepEqual(audio.focusRange,{start:50,end:54});
   assert.equal(nodes.length,4);
   audio.finish(4); audio.dispose();
+});
+
+function timedChunk(index, location, start) {
+  return {...chunk(index), wordTimings:[{location, length:3, start, end:start + 0.2}]};
+}
+
+test('live speed changes retime buffered audio from the next sentence and keep the source clock', async () => {
+  const budget = new AudioBudget();
+  const {audio, ctx, nodes} = setup({
+    adjustableRate:true, budget, sourceLength:8, sentenceRanges:[{start:0,end:4},{start:4,end:8}]
+  });
+  audio.append(timedChunk(0, 0, 0));
+  audio.append(timedChunk(1, 4, 1.25));
+  audio.finish(2);
+  await audio.play();
+  ctx.currentTime = 0.54;
+  audio.requestRate(2);
+  assert.equal(audio.currentRate, 1);
+  assert.equal(audio.currentSourceLocation, 0);
+  assert.equal(nodes[1].stopTime, 1.29);
+  assert.equal(nodes[2].when, 1.29);
+  ctx.currentTime = 1.415;
+  assert.equal(audio.currentRate, 2);
+  assert.ok(Math.abs(audio.currentTime - 1.5) < 1e-8);
+  assert.equal(audio.currentSourceLocation, 4);
+  audio.seek(0);
+  audio.requestRate(0.5, {from:0});
+  await audio.play();
+  assert.equal(audio.currentRate, 0.5);
+  audio.dispose();
+  assert.equal(budget.used, 0);
+});
+
+test('pending speed applies when the next sentence timing arrives, including while paused', async () => {
+  const {audio, ctx, nodes} = setup({
+    adjustableRate:true, playbackRate:2, sourceLength:8, sentenceRanges:[{start:0,end:4},{start:4,end:8}]
+  });
+  audio.append(timedChunk(0, 0, 0));
+  await audio.play();
+  ctx.currentTime = 0.29;
+  audio.pause();
+  audio.requestRate(0.5);
+  assert.equal(audio.playbackRate, 2);
+  audio.append(timedChunk(1, 4, 1.25));
+  audio.finish(2);
+  assert.equal(audio.currentRate, 2);
+  assert.equal(audio.playbackRate, 0.5);
+  assert.equal(nodes.length, 1);
+  assert.equal(audio.buffers.find(chunk => chunk.speed === 0.5).start, 1.25);
+  await audio.play();
+  const switched = audio.sources.find(source => source.speed === 0.5);
+  assert.ok(Math.abs(switched.when - 0.705) < 1e-8);
+  audio.dispose();
 });

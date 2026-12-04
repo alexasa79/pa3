@@ -39,6 +39,7 @@
     skippedSentences: new Set(),
     audioQueue: [],
     currentAudio: null,
+    narrationRate: null,
     currentAudioUrl: null,
     currentAudioItem: null,
     nativeEnded: false,
@@ -1186,7 +1187,10 @@
         applyHighlightWordFocus(playbackHistory.pieceProgress(state.currentAudioItem, 0));
       }
       const navigationIndex = currentNavigationIndex();
-      if (navigationIndex !== state.navigationIndex) {
+      const speedPending = state.currentAudioItem?.stream &&
+        audio.currentRate !== state.narrationRate;
+      if (navigationIndex !== state.navigationIndex || speedPending !== state.lastSpeedPending) {
+        state.lastSpeedPending = speedPending;
         state.navigationIndex = navigationIndex;
         updateControls();
       }
@@ -1233,7 +1237,7 @@
     startNarration(el);
   }
 
-  function startNarration(el, { lastSentence = false } = {}) {
+  function startNarration(el, { lastSentence = false, rate = null } = {}) {
     chrome.runtime.sendMessage({type: "reedah-frame-play", token: FRAME_TOKEN});
     stopNarration();
 
@@ -1242,6 +1246,7 @@
       return;
     }
 
+    state.narrationRate = rate;
     state.activeEl = el;
     setOverlayActive(el, true);
     ensureVisible(el, { behavior: "smooth" });
@@ -1292,6 +1297,7 @@
   }
 
   function stopNarration() {
+    state.narrationRate = null;
     state.cancelRequested = true;
     state.playbackId += 1;
     state.isPaused = false;
@@ -1423,7 +1429,7 @@
           const sourceText = session.sourceText.slice(message.location, message.location + message.length);
           const sentenceRanges = sentence.buildSentenceRanges(sourceText, {minSentenceLength: 0});
           const stream = new ReedahStreamAudio.StreamAudio({sourceLength: message.length, sentenceRanges,
-            estimatedDuration: message.length / 14, playbackRate: message.rate ?? 1});
+            estimatedDuration: message.length / 14, playbackRate: message.rate ?? 1, adjustableRate: true});
           item = {url: `reedah-stream:${session.utteranceId}:${message.index}`, stream,
             index:message.index, location:message.location, rate:message.rate ?? 1,
             pieceIndex:0, pieceCount:1, progressStart:0, progressEnd:1};
@@ -1576,7 +1582,7 @@
     validateEditorSessions();
     const session = state.prefetchSession;
     if (!session || session.el !== el) {
-      startNarration(el);
+      startNarration(el, {rate: state.narrationRate});
       return;
     }
 
@@ -1818,7 +1824,19 @@
     updateControls();
 
     const audio = next.stream ?? new Audio();
-    if (next.stream) audio.seek(seekTime);
+    state.narrationRate ??= next.rate;
+    try {
+      if (next.stream) {
+        audio.seek(seekTime);
+        audio.requestRate(state.narrationRate, {from: seekTime});
+      } else {
+        audio.playbackRate = state.narrationRate;
+      }
+    } catch (error) {
+      console.error("PA3 extension: Could not set narration speed.", error);
+      clearActiveNarration();
+      return;
+    }
     const audioUrl = next.url;
     state.currentAudioItem = next;
     state.currentAudio = audio;
@@ -1827,7 +1845,6 @@
     state.navigationIndex = currentNavigationIndex();
     updateControls();
     audio.src = audioUrl;
-    audio.playbackRate = next.rate;
     startHighlightWordFocusLoop(playbackId, audio);
 
     audio.onended = () => {
@@ -2133,21 +2150,24 @@
       state.prefetchSession.el === next
     );
 
+    const rate = state.narrationRate;
     clearActiveNarration({ keepPrefetch: usePrefetch });
 
     if (!state.enabled || !shouldAdvance || !next) return;
 
     if (usePrefetch) {
+      state.narrationRate = rate;
       startPrefetchedNarration(next);
       return;
     }
 
     if (isCandidate(next)) {
-      startNarration(next);
+      startNarration(next, {rate});
     }
   }
 
   function clearActiveNarration(options = {}) {
+    state.narrationRate = null;
     stopNativeNarration({ sendStop: false });
     stopAudioPlayback();
     clearAudioQueue();
@@ -2426,6 +2446,24 @@
     buttons.appendChild(skipSentenceButton);
     buttons.appendChild(skipParagraphButton);
 
+    const speedRow = document.createElement("div");
+    speedRow.className = "reedah-controls__speed";
+    const speedButtons = [
+      ["speed-down", "−", "Slow down"],
+      ["speed-reset", "1.0×", "Reset narration speed to 1×"],
+      ["speed-up", "+", "Speed up"]
+    ].map(([action, label, title]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "reedah-controls__btn";
+      button.dataset.action = action;
+      button.textContent = label;
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      speedRow.appendChild(button);
+      return button;
+    });
+
     const meta = document.createElement("div");
     meta.className = "reedah-controls__meta";
 
@@ -2440,6 +2478,7 @@
 
     panel.appendChild(dragHandle);
     panel.appendChild(buttons);
+    panel.appendChild(speedRow);
     panel.appendChild(meta);
 
     panel.addEventListener("click", (event) => {
@@ -2468,6 +2507,7 @@
       prevSentence,
       skipSentence: skipSentenceButton,
       skipParagraph: skipParagraphButton,
+      speedButtons,
       sentence,
       queue
     };
@@ -2479,6 +2519,28 @@
     else if (action === "prev-sentence") playPreviousSentence();
     else if (action === "skip-sentence") skipSentence();
     else if (action === "skip-paragraph") skipParagraph();
+    else if (action === "speed-down") changeNarrationRate(-0.1);
+    else if (action === "speed-up") changeNarrationRate(0.1);
+    else if (action === "speed-reset") changeNarrationRate(0);
+  }
+
+  function changeNarrationRate(step) {
+    if (!state.activeEl || state.narrationRate === null) return;
+    const rate = step ? Math.min(2, Math.max(0.5, Number((state.narrationRate + step).toFixed(2)))) : 1;
+    if (state.narrationRate === rate) return;
+    state.narrationRate = rate;
+    chrome.storage.local.set({pa3Rate: rate}, () => {
+      if (chrome.runtime.lastError) {
+        console.error("PA3 extension: Could not save narration speed.", chrome.runtime.lastError.message);
+      }
+    });
+    try {
+      if (state.currentAudioItem?.stream) state.currentAudio.requestRate(rate);
+    } catch (error) {
+      console.error("PA3 extension: Could not change narration speed.", error);
+      clearActiveNarration();
+    }
+    updateControls();
   }
 
   function updateControls() {
@@ -2498,6 +2560,8 @@
     const snapshot = {
       active,
       paused: state.isPaused,
+      rate: state.narrationRate,
+      speedPending: !!state.currentAudioItem?.stream && state.currentAudio.currentRate !== state.narrationRate,
       hasPreviousParagraph,
       hasNextParagraph,
       hasPreviousSentence: active && (targets
@@ -2519,6 +2583,15 @@
     if (!state.controls) return;
     const view = state.controlsOwner === FRAME_TOKEN ? snapshot : state.remoteControls;
     const {playPause, prevParagraph, prevSentence, skipSentence, skipParagraph, sentence, queue} = state.controls;
+    const rate = view?.rate;
+    const [slower, resetSpeed, faster] = state.controls.speedButtons;
+    slower.disabled = rate == null || rate <= 0.5;
+    faster.disabled = rate == null || rate >= 2;
+    resetSpeed.disabled = rate == null;
+    const speedLabel = `${Number((rate ?? 1).toFixed(2)).toLocaleString(undefined, {minimumFractionDigits: 1})}×`;
+    resetSpeed.textContent = view?.speedPending ? `${speedLabel}…` : speedLabel;
+    resetSpeed.setAttribute("aria-label",
+      `${speedLabel}${view?.speedPending ? " pending at a sentence boundary" : ""}. Reset narration speed to 1×`);
     playPause.disabled = !view?.active;
     playPause.textContent = view?.paused ? "▶" : "❚❚";
     prevParagraph.disabled = !view?.hasPreviousParagraph;
@@ -2691,7 +2764,7 @@
       console.error("PA3 extension: Previous paragraph is not narratable.");
       return;
     }
-    startNarration(previous, {lastSentence});
+    startNarration(previous, {lastSentence, rate: state.narrationRate});
     updateControls();
   }
 
