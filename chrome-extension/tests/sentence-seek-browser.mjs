@@ -10,7 +10,8 @@ export async function checkSentenceSeeking(call) {
   await call('Runtime.evaluate',{expression:`document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};`});
   const content=scripts.pop().replace(/\}\)\(\);\s*$/,`globalThis.seekTest={enable,disable,handleSessionMessage,state};})();`);
   const loaded=await call('Runtime.evaluate',{expression:`globalThis.requests=[];globalThis.savedRates=[];
-    globalThis.chrome={storage:{local:{set(items,done){savedRates.push(items.pa3Rate);done()}}},runtime:{onMessage:{addListener(){}},sendMessage(){},
+    globalThis.chrome={storage:{onChanged:{addListener(listener){globalThis.onStorageChanged=listener}},
+    local:{set(items,done){savedRates.push(items.pa3Rate);done()}}},runtime:{onMessage:{addListener(){}},sendMessage(){},
     connect(){return {onMessage:{addListener(){}},onDisconnect:{addListener(){}},postMessage(m){requests.push(m)},disconnect(){}}}}};`
     +scripts.join('\n')+'\n'+content});
   assert.ok(!loaded.exceptionDetails,JSON.stringify(loaded.exceptionDetails));
@@ -62,12 +63,16 @@ export async function checkSentenceSeeking(call) {
     ctx.currentTime+=1.1;
     await new Promise(resolve=>requestAnimationFrame(resolve));
     const speedAfter={label:resetSpeed.textContent, active:first.currentRate, focus:first.focusRange};
+    onStorageChanged({pa3Rate:{newValue:1.35}}, 'local');
+    const optionsSpeed={label:resetSpeed.textContent,active:first.currentRate};
+    prev();await Promise.resolve();
+    const appliedOptionsRate=first.currentRate;
     resetSpeed.click();
     prev();await Promise.resolve();
     const resetRate=first.currentRate;
     slower.click();
     api.disable();
-    return {layout,speedBefore,speedAfter,resetRate,savedRates,initial,pending,resumed,rewound,clockStatus,focus,expectedFocus,previousOffset,startCount:starts.length,
+    return {layout,speedBefore,speedAfter,optionsSpeed,appliedOptionsRate,resetRate,savedRates,initial,pending,resumed,rewound,clockStatus,focus,expectedFocus,previousOffset,startCount:starts.length,
       passageCount:starts[0].sentenceRanges.length,consumed:consumed.length,disposed:first.disposed};
   })()`,returnByValue:true,awaitPromise:true});
   assert.ok(!result.exceptionDetails,JSON.stringify(result.exceptionDetails));
@@ -81,6 +86,8 @@ export async function checkSentenceSeeking(call) {
   assert.deepEqual(data.layout,{belowNavigation:true,sameRow:true,aboveBottomEdge:true,inViewport:true});
   assert.deepEqual(data.speedBefore,{pending:'1.1×…',active:1});
   assert.deepEqual(data.speedAfter,{label:'1.1×',active:1.1,focus:data.expectedFocus});
+  assert.deepEqual(data.optionsSpeed,{label:'1.35×…',active:1.1});
+  assert.equal(data.appliedOptionsRate,1.35);
   assert.equal(data.resetRate,1);
   assert.deepEqual(data.savedRates,[1.1,1,0.9]);
   assert.equal(data.startCount,1);assert.equal(data.passageCount,1);assert.equal(data.consumed,0);assert.equal(data.disposed,true);

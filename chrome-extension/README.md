@@ -30,7 +30,7 @@ If Chrome still shows the old path-based ID, note your playback settings, then r
 
 ## Voice and playback
 
-Use **−** and **+** in the floating bar to change speed in 0.1× steps from 0.5× to 2×. Click the speed readout to reset to 1×. An ellipsis marks a pending change while the current sentence plays. Changes take effect at the next recognized sentence boundary. The bar saves the selected speed in Options and uses it for future readings.
+Use **−** and **+** in the floating bar to change speed in 0.1× steps from 0.5× to 2×. Click the speed readout to reset to 1×. Saving a speed in Options also updates the floating bar during narration. An ellipsis marks a pending change while the current sentence plays. Changes take effect at the next recognized sentence boundary. The selected speed is saved for future readings.
 
 The voice is PA3's American male (Iowa), VCTK p311. Playback speed is applied in Chrome without changing pitch. Manage the shared narration dictionary in PA3’s menu-bar menu under **Dictionaries… → Narration**, for example `PA3` → `P A three`. The extension sends original terms to PA3, which applies dictionary substitutions and pronunciation rules. Legacy model-specific voices and phonemes are not used.
 

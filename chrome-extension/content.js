@@ -138,6 +138,12 @@
     return;
   }
 
+  chrome.storage?.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local" || !changes.pa3Rate) return;
+    const rate = Number(changes.pa3Rate.newValue ?? 1);
+    if (rate >= 0.5 && rate <= 2) applyNarrationRate(rate);
+  });
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "reedah-controls-state" && window.top === window) {
       if (state.enabled && message.token === state.controlsOwner) {
@@ -2528,14 +2534,20 @@
     if (!state.activeEl || state.narrationRate === null) return;
     const rate = step ? Math.min(2, Math.max(0.5, Number((state.narrationRate + step).toFixed(2)))) : 1;
     if (state.narrationRate === rate) return;
-    state.narrationRate = rate;
+    applyNarrationRate(rate);
     chrome.storage.local.set({pa3Rate: rate}, () => {
       if (chrome.runtime.lastError) {
         console.error("PA3 extension: Could not save narration speed.", chrome.runtime.lastError.message);
       }
     });
+  }
+
+  function applyNarrationRate(rate) {
+    if (!state.activeEl || state.narrationRate === rate) return;
+    state.narrationRate = rate;
     try {
       if (state.currentAudioItem?.stream) state.currentAudio.requestRate(rate);
+      else if (state.currentAudio) state.currentAudio.playbackRate = rate;
     } catch (error) {
       console.error("PA3 extension: Could not change narration speed.", error);
       clearActiveNarration();
