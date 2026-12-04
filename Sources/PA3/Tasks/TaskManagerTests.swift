@@ -517,6 +517,8 @@ private func runTaskSearchInteractionTests() async -> [String] {
                              charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
         }
 
+        model.activatePane(.projects)
+        await Task.yield()
         // / in projects does not open task search.
         check(!window.handleTaskKey(event("/", code: 44)) && !model.isSearchingTasks,
               "/ in projects does not open task search")
@@ -652,6 +654,8 @@ private func runTaskListScrollingTests() async -> [String] {
             return (visible, "row=\(row) rowRect=\(rowRect) visibleRect=\(visibleRect)")
         }
 
+        model.activatePane(.projects)
+        window.focusActivePane()
         // Rapid project navigation stays strictly in memory with zero DB reloads.
         let loadsBeforeProjects = await model.databaseLoadCount()
         for _ in 0..<35 {
@@ -827,7 +831,9 @@ private func runTaskNavigationTests() async -> [String] {
             }
             await settle()
         }
-        check((window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.projects", "initial native focus is the project pane")
+        check(model.activePane == .tasks && (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.tasks",
+              "opening Tasks gives native focus to the task list")
+        press(code: 123); await settle()
         press("j"); await settle()
         check(model.selectedProjectID == workProject, "j selects the next visible project")
         press("k"); await settle()
@@ -1025,9 +1031,9 @@ private func runTaskNavigationTests() async -> [String] {
             await waitForClose()
             check(!window.isVisible && model.activePane == pane, "plain Q hides only the window and remembers \(pane)")
             manager.present(forTesting: true); await settle()
-            let responderMatches = pane == .description ? window.firstResponder === model.editor
-                : (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.\(pane.rawValue)"
-            check(model.activePane == pane && responderMatches && model.editorMode != .dictation, "reopening restores native focus in \(pane) without dictation")
+            let responderMatches = (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.tasks"
+            check(model.activePane == .tasks && responderMatches && model.editorMode != .dictation,
+                  "reopening after closing from \(pane) focuses the task list")
         }
         let beforeDiscardedDictation = model.draft
         model.beginDictation(); await settle()
@@ -1068,6 +1074,7 @@ private func runTaskNavigationTests() async -> [String] {
         NSApp.sendEvent(event("w", flags: .command)); await waitForClose()
         check(!window.isVisible, "Command-W also closes only the task window through application routing")
         manager.present(forTesting: true); await settle()
+        press(code: 36); await settle()
         window.sendEvent(event("i", code: 34))
         window.sendEvent(event("q", code: 12))
         let closingDraft = model.draft

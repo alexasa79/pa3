@@ -753,6 +753,10 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     func present(forTesting: Bool = false) {
+        if !isPresented {
+            model.cancelTaskSearch()
+            model.activatePane(.tasks, requestFocus: false)
+        }
         isPresented = true
         model.start()
         if keyMonitor == nil, let window = window as? TaskNavigationWindow {

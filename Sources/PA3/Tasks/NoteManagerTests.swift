@@ -230,8 +230,8 @@ func runNoteManagerTests() async -> [String] {
         manager.present(forTesting: true)
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(80))
-        model.activatePane(.tasks)
-        window.focusActivePane()
+        check(model.activePane == .tasks && (window.firstResponder as? NSView)?.identifier?.rawValue == "tasks.pane.tasks",
+              "opening Notes gives native focus to the note list")
         let deleteEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                             windowNumber: window.windowNumber, context: nil, characters: "d",
                                             charactersIgnoringModifiers: "d", isARepeat: false, keyCode: 2)!
