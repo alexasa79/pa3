@@ -85,6 +85,7 @@ struct TaskShortcutHelpView: View {
                 "gg / G: beginning / end of \(editorLower)", "number + motion: repeat a movement or edit",
                 "x / D / C: delete character / delete to line end / change to line end",
                 "dd: delete a line", "cc / yy: change / copy a line",
+                "c then ← / →: change the character before / under the cursor",
                 "dw / cw: delete / change the whole word under the cursor",
                 "dW / cW: delete / change from the cursor to word end",
                 "d$ / c$ / y$: delete / change / copy to line end", "p / P: paste after / before; whole-line copies paste as lines",

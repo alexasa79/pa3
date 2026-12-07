@@ -36,6 +36,27 @@ func runTaskEditorParityTests() -> [String] {
         check(editor.textGrid.lineStarts.count == lineCount, message + " refreshes actual gutter lines")
     }
 
+    show("a👩‍💻b\nnext", at: ("a👩‍💻" as NSString).length)
+    press("c"); press("\u{f702}", code: 123)
+    check(editor.mode == .insert, "c then Left enters Insert mode")
+    text("ab\nnext", "c then Left removes the preceding composed character")
+    editor.insertText("X", replacementRange: editor.selectedRange()); escape()
+    text("aXb\nnext", "replacement goes at the removed character")
+    press("u"); text("a👩‍💻b\nnext", "c then Left and replacement undo together")
+
+    show("abc\nnext", at: 1)
+    press("c"); press("\u{f703}", code: 124)
+    editor.insertText("X", replacementRange: editor.selectedRange()); escape()
+    text("aXc\nnext", "c then Right changes the character under the cursor")
+    press("l"); press(".")
+    text("aXX\nnext", "dot repeats c then Right at the last character")
+
+    show("abc\n\nnext", at: 4)
+    press("c"); press("\u{f702}", code: 123)
+    check(editor.mode == .normal && !editor.hasPendingCommand, "c then Left cancels at line start")
+    press("c"); press("\u{f703}", code: 124); press(".")
+    text("abc\n\nnext", "c then arrows and dot preserve the newline on an empty line")
+
     let deletions: [(String, Int, String, String)] = [
         ("one\ntwo\nthree", 9, "dd", "one\ntwo"),
         ("one\ntwo\n", 8, "dd", "one\ntwo"),

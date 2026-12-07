@@ -63,7 +63,7 @@ struct TaskEditorView: NSViewRepresentable {
 @MainActor
 final class TaskModalTextView: NSTextView {
     private enum RepeatableEdit {
-        enum Motion { case line, word, partialWord, lineEnd }
+        enum Motion { case line, word, partialWord, lineEnd, characterLeft, characterRight }
         enum InsertKind { case beforeCursor, afterCursor, lineStart, lineEnd, openBelow, openAbove }
 
         case delete(motion: Motion, count: Int)
@@ -455,7 +455,8 @@ final class TaskModalTextView: NSTextView {
         }
     }
 
-    private func executeOperator(_ operation: String, motion: RepeatableEdit.Motion, count: Int, enterInsert: Bool = true) {
+    @discardableResult
+    private func executeOperator(_ operation: String, motion: RepeatableEdit.Motion, count: Int, enterInsert: Bool = true) -> Bool {
         let source = string as NSString
         let point = min(selectedRange().location, source.length)
         var range: NSRange?
@@ -473,8 +474,23 @@ final class TaskModalTextView: NSTextView {
             range = TaskEditorText.words(source, at: point, count: count, whole: false, trailingSpace: false)
         case .lineEnd:
             range = NSRange(location: point, length: lineEnd(point) - point)
+        case .characterLeft, .characterRight:
+            let line = TaskEditorText.line(source, at: point)
+            var end = point
+            for _ in 0..<count {
+                if motion == .characterLeft {
+                    guard end > line.range.location else { break }
+                    end = source.rangeOfComposedCharacterSequence(at: end - 1).location
+                } else {
+                    guard end < line.contentEnd else { break }
+                    end = NSMaxRange(source.rangeOfComposedCharacterSequence(at: end))
+                }
+            }
+            if end != point {
+                range = source.rangeOfComposedCharacterSequences(for: NSRange(location: min(point, end), length: abs(end - point)))
+            }
         }
-        guard let range else { return }
+        guard let range else { return false }
         let copied = source.substring(with: lineSelection?.range ?? range)
         if !copied.isEmpty || (operation == "y" && lineSelection != nil) {
             yank = copied
@@ -484,7 +500,7 @@ final class TaskModalTextView: NSTextView {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(yank, forType: .string)
         }
-        guard operation != "y" else { return }
+        guard operation != "y" else { return true }
         let logicalStart = lineSelection?.range.location ?? range.location
         let previousLine = logicalStart > 0
             ? TaskEditorText.line(source, at: logicalStart - 1).range.location : 0
@@ -505,6 +521,7 @@ final class TaskModalTextView: NSTextView {
             }
             scrollRangeToVisible(selectedRange())
         }
+        return true
     }
 
     private func openLine(below: Bool, enterInsert: Bool) {
@@ -547,7 +564,7 @@ final class TaskModalTextView: NSTextView {
         case .delete(let motion, let recordedCount):
             executeOperator("d", motion: motion, count: explicitCount ?? recordedCount)
         case .change(let motion, let recordedCount, let insertedText):
-            executeOperator("c", motion: motion, count: explicitCount ?? recordedCount, enterInsert: false)
+            guard executeOperator("c", motion: motion, count: explicitCount ?? recordedCount, enterInsert: false) else { return }
             if !insertedText.isEmpty {
                 replace(selectedRange(), with: insertedText)
                 stepBackWithinLine()
@@ -931,6 +948,12 @@ final class TaskModalTextView: NSTextView {
             case "v": motion = .pageDown
             default: return false
             }
+        }
+        if mode == .normal, flags.isEmpty, pending == "c", motion == .left || motion == .right {
+            let count = pendingCount * max(1, Int(countText) ?? 1)
+            cancelPendingCommand()
+            executeOperator("c", motion: motion == .left ? .characterLeft : .characterRight, count: count)
+            return true
         }
         let count = mode == .normal && primary.isEmpty ? max(1, Int(countText) ?? 1) : 1
         pending = ""; countText = ""
