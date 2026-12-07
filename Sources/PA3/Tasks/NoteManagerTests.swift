@@ -106,24 +106,34 @@ func runNoteStorageTests() async -> [String] {
         await model.refresh()
         model.selectProject(sortingProject)
         model.updateSearch("Test notes")
-        for (sort, ids) in [(NoteSort.created, [newest, middle, old]), (.modified, [middle, newest, old]),
-                            (.size, [old, newest, middle]), (.name, [middle, newest, old])] {
+        let defaultOrders = [(NoteSort.created, [newest, middle, old]), (.modified, [middle, newest, old]),
+                             (.size, [old, newest, middle]), (.name, [middle, newest, old])]
+        for (sort, ids) in defaultOrders {
             model.noteSort = sort
-            check(model.visibleTasks.map(\.id) == ids, "\(sort) orders the filtered note list")
+            check(model.visibleTasks.map(\.id) == ids, "\(sort) keeps its default order in the filtered note list")
+        }
+        for (sort, ids) in defaultOrders {
+            model.noteSort = sort
+            model.sortDirection = sort == .name ? .descending : .ascending
+            check(model.visibleTasks.map(\.id) == Array(ids.reversed()), "\(sort) reverses the filtered note list")
             check(model.selectedTaskID == newest, "\(sort) preserves the selection")
         }
+        model.sortDirection = .ascending
         model.updateSearch("")
         model.activatePane(.tasks, requestFocus: false)
         model.moveSelection(1)
         check(model.selectedTaskID == old, "keyboard navigation follows the sorted note list")
         model.noteSort = .modified
+        model.sortDirection = .descending
         model.edit("# Zebra\nSaved edit")
         let savedSortedNote = await model.flush()
         check(savedSortedNote && model.visibleTasks.first?.id == old, "saving updates the note's modified order")
         model.noteSort = .size
         check(model.visibleTasks.last?.id == old, "saving updates the note's size order")
         let reopened = TaskManagerModel(kind: .notes, dictation: controller, store: store, preferences: preferences)
-        check(reopened.noteSort == .size, "note sort preference persists")
+        check(reopened.noteSort == .size && reopened.sortDirection == .descending, "note sort field and direction persist")
+        let tasks = TaskManagerModel(dictation: controller, preferences: preferences)
+        check(tasks.sortDirection == .ascending, "notes and tickets keep independent sort directions")
     } catch {
         failures.append("notes storage: unexpected error: \(error)")
     }

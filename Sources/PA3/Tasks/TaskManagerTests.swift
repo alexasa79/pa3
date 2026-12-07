@@ -79,6 +79,7 @@ func runTaskManagerTests() async -> [String] {
         let loaded = try await reopened.open()
         check(loaded.tasks.first?.body == body, "exact text survives a new database connection")
         check(loaded.tasks.first?.subject == "Fix kitchen", "subject derives from first line")
+        check(loaded.tasks.first?.createdAt != nil, "ticket creation timestamp survives reopening")
         try await store.saveTask(id, body: body + "Mac A", expectedBody: body)
         do {
             try await reopened.saveTask(id, body: body + "Mac B", expectedBody: body)
@@ -509,14 +510,43 @@ private func runTaskSearchInteractionTests() async -> [String] {
         let projectA = try await store.addProject(name: "Project A", categoryID: work, parentID: nil)
         let projectB = try await store.addProject(name: "Project B", categoryID: work, parentID: nil)
         let t1 = try await store.addTask(projectID: projectA, body: "Setup laptop\nInstall tools")
-        let t2 = try await store.addTask(projectID: projectA, body: "Kitchen repair: fix faucet")
-        let t3 = try await store.addTask(projectID: projectA, body: "Fix kitchen sink\nCall plumber")
+        let t2 = try await store.addTask(projectID: projectA, body: "Kitchen repair: fix faucet\n#priority:0 #due:2026-12-15")
+        let t3 = try await store.addTask(projectID: projectA, body: "Fix kitchen sink\nCall plumber\n#priority:2 #due:12/4/2026")
         let tOther = try await store.addTask(projectID: projectB, body: "Fix kitchen in project B")
+        // Ticket timestamps have second precision, so give the fixture distinct dates.
+        var db: OpaquePointer?
+        let opened = sqlite3_open(url.path, &db)
+        let dated = sqlite3_exec(db, """
+            UPDATE tasks SET created_at = CASE id
+                WHEN '\(t1)' THEN '2026-12-01T12:00:00Z'
+                WHEN '\(t2)' THEN '2026-12-02T12:00:00Z'
+                WHEN '\(t3)' THEN '2026-12-03T12:00:00Z'
+            END WHERE project_id = '\(projectA)';
+            """, nil, nil, nil)
+        sqlite3_close(db)
+        check(opened == SQLITE_OK && dated == SQLITE_OK, "fixture has distinct creation dates")
 
         let controller = DictationController(transcriber: TranscriberService(), preferences: preferences)
         controller.prepareModels = { false }
         let model = TaskManagerModel(dictation: controller, databaseURL: url, preferences: preferences)
         await model.open()
+        for (sort, ascending, descending) in [(TicketSort.priority, [t2, t3, t1], [t3, t2, t1]),
+                                               (.dueDate, [t3, t2, t1], [t2, t3, t1]),
+                                               (.name, [t3, t2, t1], [t1, t2, t3]),
+                                               (.created, [t1, t2, t3], [t3, t2, t1])] {
+            model.ticketSort = sort
+            check(model.visibleTasks.map(\.id) == ascending, "\(sort.title) sorts tickets ascending within the project")
+            model.sortDirection = model.sortDirection.reversed
+            check(model.visibleTasks.map(\.id) == descending, "\(sort.title) sorts tickets descending within the project")
+            check(model.selectedTaskID == t1, "sorting preserves the selected ticket")
+            model.sortDirection = model.sortDirection.reversed
+        }
+        model.ticketSort = .priority
+        model.sortDirection = .descending
+        let reopened = TaskManagerModel(dictation: controller, databaseURL: url, preferences: preferences)
+        check(reopened.ticketSort == .priority && reopened.sortDirection == .descending, "ticket sort field and direction persist")
+        model.ticketSort = .created
+        model.sortDirection = .ascending
         let manager = TaskManagerWindow(model: model)
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["task search ui: missing window"] }
         defer { window.orderOut(nil); model.stopMonitoring() }

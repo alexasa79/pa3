@@ -259,6 +259,39 @@ struct TaskManagerView: View {
         Button("Delete empty project", role: .destructive) { model.deleteProject(project.id) }
     }
 
+    private func sortMenu<Sort: Hashable>(_ items: String, selection: Binding<Sort>,
+                                           options: [Sort], title: @escaping (Sort) -> String) -> some View {
+        Menu {
+            Picker("Sort by", selection: selection) {
+                ForEach(options, id: \.self) { sort in
+                    Text(title(sort)).tag(sort)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("Sort \(items)", systemImage: "arrow.up.arrow.down")
+                .labelStyle(.iconOnly)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Sort \(items) by \(title(selection.wrappedValue))")
+        .disabled(model.selectedProjectID == nil)
+    }
+
+    private var sortDirectionButton: some View {
+        let direction = model.sortDirection
+        return Button {
+            model.sortDirection = direction.reversed
+        } label: {
+            Label("Sort order", systemImage: direction == .ascending ? "arrow.up" : "arrow.down")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityValue(direction.title)
+        .help("\(direction.title) order. Click for \(direction.reversed.title.lowercased()) order.")
+        .disabled(model.selectedProjectID == nil)
+    }
+
     private var tasksPane: some View {
         let filtered = model.visibleTasks
         let total = model.projectTasks.count
@@ -268,22 +301,11 @@ struct TaskManagerView: View {
                 Text(model.selectedProject?.name ?? model.kind.headerTitle).font(.headline).lineLimit(1)
                 Spacer()
                 if model.kind == .notes {
-                    Menu {
-                        Picker("Sort by", selection: $model.noteSort) {
-                            ForEach(NoteSort.allCases, id: \.self) { sort in
-                                Text(sort.title).tag(sort)
-                            }
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Sort notes", systemImage: "arrow.up.arrow.down")
-                            .labelStyle(.iconOnly)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Sort notes by \(model.noteSort.title)")
-                    .disabled(model.selectedProjectID == nil)
+                    sortMenu("notes", selection: $model.noteSort, options: NoteSort.allCases, title: { $0.title })
+                } else {
+                    sortMenu("tickets", selection: $model.ticketSort, options: TicketSort.allCases, title: { $0.title })
                 }
+                sortDirectionButton
                 Button {
                     model.activatePane(.tasks, requestFocus: false)
                     model.beginTaskSearch()
@@ -373,6 +395,12 @@ struct TaskManagerView: View {
                         }
                     }
                     .onChange(of: model.noteSort) { _, _ in
+                        if let id = model.selectedTaskID { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: model.ticketSort) { _, _ in
+                        if let id = model.selectedTaskID { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: model.sortDirection) { _, _ in
                         if let id = model.selectedTaskID { proxy.scrollTo(id) }
                     }
                     .onAppear {

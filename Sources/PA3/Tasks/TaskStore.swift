@@ -275,12 +275,13 @@ actor TaskStore: TaskWorkspaceStore {
     }
 
     private static func snapshot(_ db: TaskSQL) throws -> TaskSnapshot {
-        TaskSnapshot(
+        let timestamp = ISO8601DateFormatter()
+        return TaskSnapshot(
             categories: try db.rows("SELECT * FROM categories ORDER BY position, id").map { TaskCategory(id: $0["id"]!, name: $0["name"]!) },
             projects: try db.rows("SELECT * FROM projects ORDER BY position, id").map { TaskProject(id: $0["id"]!, parentID: $0["parent_id"], categoryID: $0["category_id"]!, name: $0["name"]!) },
             tasks: try db.rows("SELECT * FROM tasks ORDER BY position, id").map { row in
                 PersonalTask(id: row["id"]!, projectID: row["project_id"]!, body: row["description"]!,
-                             isCompleted: row["completed"] == "1")
+                             createdAt: row["created_at"].flatMap(timestamp.date(from:)), isCompleted: row["completed"] == "1")
             })
     }
 

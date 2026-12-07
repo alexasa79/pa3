@@ -4,6 +4,38 @@ import Foundation
 
 enum TaskPane: String, CaseIterable { case projects, tasks, description }
 
+enum TaskSortDirection: String {
+    case ascending, descending
+
+    var title: String { self == .ascending ? "Ascending" : "Descending" }
+    var reversed: Self { self == .ascending ? .descending : .ascending }
+
+    func compare<Value: Comparable>(_ lhs: Value?, _ rhs: Value?) -> ComparisonResult {
+        switch (lhs, rhs) {
+        case (nil, nil): return .orderedSame
+        case (nil, _): return .orderedDescending
+        case (_, nil): return .orderedAscending
+        case let (lhs?, rhs?):
+            if lhs == rhs { return .orderedSame }
+            let lhsFirst = self == .ascending ? lhs < rhs : lhs > rhs
+            return lhsFirst ? .orderedAscending : .orderedDescending
+        }
+    }
+}
+
+enum TicketSort: String, CaseIterable {
+    case priority, dueDate, created, name
+
+    var title: String {
+        switch self {
+        case .priority: "Priority"
+        case .dueDate: "Due Date"
+        case .created: "Created"
+        case .name: "Name"
+        }
+    }
+}
+
 enum NoteSort: String, CaseIterable {
     case created, modified, size, name
 
@@ -40,6 +72,12 @@ final class TaskManagerModel: ObservableObject {
     @Published var showCompleted = false
     @Published var noteSort: NoteSort {
         didSet { preferences.set(noteSort.rawValue, forKey: prefKey("noteSort")) }
+    }
+    @Published var ticketSort: TicketSort {
+        didSet { preferences.set(ticketSort.rawValue, forKey: prefKey("ticketSort")) }
+    }
+    @Published private var sortDirectionOverride: TaskSortDirection? {
+        didSet { preferences.set(sortDirectionOverride?.rawValue, forKey: prefKey("sortDirection")) }
     }
     @Published var search = ""
     @Published var isSearchingTasks = false
@@ -82,6 +120,8 @@ final class TaskManagerModel: ObservableObject {
         self.storageStatus = kind == .tasks ? "Opening task database…" : "Opening notes folder…"
         let prefix = kind.preferencesPrefix
         noteSort = preferences.string(forKey: "\(prefix).noteSort").flatMap(NoteSort.init(rawValue:)) ?? .created
+        ticketSort = preferences.string(forKey: "\(prefix).ticketSort").flatMap(TicketSort.init(rawValue:)) ?? .created
+        sortDirectionOverride = preferences.string(forKey: "\(prefix).sortDirection").flatMap(TaskSortDirection.init(rawValue:))
         activePane = preferences.string(forKey: "\(prefix).activePane").flatMap(TaskPane.init(rawValue:)) ?? .projects
         collapsedCategories = Set(preferences.stringArray(forKey: "\(prefix).collapsedCategories") ?? [])
         if let store {
@@ -122,29 +162,52 @@ final class TaskManagerModel: ObservableObject {
     }
 
     var visibleTasks: [PersonalTask] {
-        let matches = TaskSearch.filter(projectTasks, query: search)
-        return kind == .notes ? sortedNotes(matches) : matches
+        if kind == .notes { return sortedNotes(TaskSearch.filter(projectTasks, query: search)) }
+        return TaskSearch.filter(sortedTickets(projectTasks), query: search)
+    }
+
+    var sortDirection: TaskSortDirection {
+        get { sortDirectionOverride ?? (kind == .notes && noteSort != .name ? .descending : .ascending) }
+        set { sortDirectionOverride = newValue }
+    }
+
+    private func sortedTickets(_ tickets: [PersonalTask]) -> [PersonalTask] {
+        let direction = sortDirection
+        return tickets.sorted { lhs, rhs in
+            let order: ComparisonResult = switch ticketSort {
+            case .priority:
+                direction.compare(lhs.metadata.priority, rhs.metadata.priority)
+            case .dueDate:
+                direction.compare(lhs.metadata.due, rhs.metadata.due)
+            case .created:
+                direction.compare(lhs.createdAt, rhs.createdAt)
+            case .name:
+                compareNames(lhs, rhs, direction: direction)
+            }
+            return order == .orderedAscending
+        }
+    }
+
+    private func compareNames(_ lhs: PersonalTask, _ rhs: PersonalTask, direction: TaskSortDirection) -> ComparisonResult {
+        let lhsName = lhs.isUntitled ? kind.untitledTitle : lhs.subject
+        let rhsName = rhs.isUntitled ? kind.untitledTitle : rhs.subject
+        return direction == .ascending ? lhsName.localizedStandardCompare(rhsName) : rhsName.localizedStandardCompare(lhsName)
     }
 
     private func sortedNotes(_ notes: [PersonalTask]) -> [PersonalTask] {
-        notes.sorted { lhs, rhs in
-            switch noteSort {
+        let direction = sortDirection
+        return notes.sorted { lhs, rhs in
+            let order: ComparisonResult = switch noteSort {
             case .created:
-                if lhs.noteCreatedAt != rhs.noteCreatedAt {
-                    return (lhs.noteCreatedAt ?? .distantPast) > (rhs.noteCreatedAt ?? .distantPast)
-                }
+                direction.compare(lhs.noteCreatedAt, rhs.noteCreatedAt)
             case .modified:
-                if lhs.noteModifiedAt != rhs.noteModifiedAt {
-                    return (lhs.noteModifiedAt ?? .distantPast) > (rhs.noteModifiedAt ?? .distantPast)
-                }
+                direction.compare(lhs.noteModifiedAt, rhs.noteModifiedAt)
             case .size:
-                if lhs.noteSize != rhs.noteSize { return (lhs.noteSize ?? -1) > (rhs.noteSize ?? -1) }
+                direction.compare(lhs.noteSize, rhs.noteSize)
             case .name:
-                let lhsName = lhs.isUntitled ? kind.untitledTitle : lhs.subject
-                let rhsName = rhs.isUntitled ? kind.untitledTitle : rhs.subject
-                let order = lhsName.localizedStandardCompare(rhsName)
-                if order != .orderedSame { return order == .orderedAscending }
+                compareNames(lhs, rhs, direction: direction)
             }
+            if order != .orderedSame { return order == .orderedAscending }
             return lhs.id.localizedStandardCompare(rhs.id) == .orderedDescending
         }
     }
@@ -407,8 +470,8 @@ final class TaskManagerModel: ObservableObject {
         if !kind.supportsTaskMetadata {
             return sortedNotes(tasks.filter { $0.projectID == projectID }).first?.id
         }
-        return tasks.first { $0.projectID == projectID && !$0.isCompleted }?.id
-            ?? (showCompleted ? tasks.first { $0.projectID == projectID }?.id : nil)
+        let tickets = sortedTickets(tasks.filter { $0.projectID == projectID })
+        return tickets.first { !$0.isCompleted }?.id ?? (showCompleted ? tickets.first?.id : nil)
     }
 
     private func revealSelectedProject() {
