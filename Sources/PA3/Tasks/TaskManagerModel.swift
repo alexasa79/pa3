@@ -117,7 +117,7 @@ final class TaskManagerModel: ObservableObject {
     var projectTasks: [PersonalTask] {
         tasks.filter { task in
             task.projectID == selectedProjectID
-                && (!kind.supportsTaskMetadata || showCompleted || !task.metadata.done || task.id == selectedTaskID)
+                && (!kind.supportsTaskMetadata || showCompleted || !task.isCompleted || task.id == selectedTaskID)
         }
     }
 
@@ -407,7 +407,7 @@ final class TaskManagerModel: ObservableObject {
         if !kind.supportsTaskMetadata {
             return sortedNotes(tasks.filter { $0.projectID == projectID }).first?.id
         }
-        return tasks.first { $0.projectID == projectID && !$0.metadata.done }?.id
+        return tasks.first { $0.projectID == projectID && !$0.isCompleted }?.id
             ?? (showCompleted ? tasks.first { $0.projectID == projectID }?.id : nil)
     }
 
@@ -617,12 +617,9 @@ final class TaskManagerModel: ObservableObject {
         }
     }
 
-    func toggleCompletion(_ task: PersonalTask) {
-        guard kind.supportsTaskMetadata else { return }
-        perform { [self] store in
-            let current = tasks.first { $0.id == task.id } ?? task
-            try await store.saveTask(current.id, body: TaskMetadata.togglingCompletion(in: current.body), expectedBody: current.body)
-        }
+    func toggleCompletion(_ id: String) {
+        guard !conflict, let taskStore = store as? TaskStore else { return }
+        perform { _ in try await taskStore.toggleCompletion(id) }
     }
 
     /// Selection and structural changes are serialized after the current draft

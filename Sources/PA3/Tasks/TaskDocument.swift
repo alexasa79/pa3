@@ -19,6 +19,7 @@ struct PersonalTask: Identifiable, Equatable, Sendable {
     var noteModifiedAt: Date?
     var noteSize: Int?
     var projectID: String
+    var isCompleted: Bool
     var body: String {
         didSet {
             subject = Self.makeSubject(from: body)
@@ -32,13 +33,14 @@ struct PersonalTask: Identifiable, Equatable, Sendable {
     }
 
     init(id: String, projectID: String, body: String, noteTimestamp: String? = nil,
-         noteCreatedAt: Date? = nil, noteModifiedAt: Date? = nil, noteSize: Int? = nil) {
+         noteCreatedAt: Date? = nil, noteModifiedAt: Date? = nil, noteSize: Int? = nil, isCompleted: Bool = false) {
         self.id = id
         self.noteTimestamp = noteTimestamp
         self.noteCreatedAt = noteCreatedAt
         self.noteModifiedAt = noteModifiedAt
         self.noteSize = noteSize
         self.projectID = projectID
+        self.isCompleted = isCompleted
         self.body = body
         self.subject = Self.makeSubject(from: body)
         self.metadata = TaskMetadata(body)
@@ -79,11 +81,10 @@ struct TaskSnapshot: Sendable {
 struct TaskMetadata: Equatable, Sendable {
     var due: String?
     var priority: Int?
-    var done = false
     var warnings: [String] = []
 
     private static let tags = try! NSRegularExpression(
-        pattern: #"(?<![\p{L}\p{N}_])#(due|priority|prio|pri|status):([^\s#]+)|(?<![\p{L}\p{N}_])#done\b"#,
+        pattern: #"(?<![\p{L}\p{N}_])#(due|priority|prio|pri):([^\s#]+)"#,
         options: [.caseInsensitive]
     )
 
@@ -91,7 +92,6 @@ struct TaskMetadata: Equatable, Sendable {
         let source = text as NSString
         var seen = Set<String>()
         for match in Self.tags.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            if match.range(at: 1).location == NSNotFound { done = true; continue }
             var key = source.substring(with: match.range(at: 1)).lowercased()
             if key == "prio" || key == "pri" { key = "priority" }
             let value = source.substring(with: match.range(at: 2))
@@ -104,11 +104,6 @@ struct TaskMetadata: Equatable, Sendable {
             case "priority":
                 if let level = Self.parsePriority(value) { priority = level }
                 else { warnings.append("Use #pri:, #prio:, or #priority: with 0–5 or p0–p5. Priority 0 is highest.") }
-            case "status":
-                let status = value.lowercased()
-                if status == "done" { done = true }
-                else if status == "open" { done = false }
-                else { warnings.append("Use #status:open or #status:done.") }
             default: break
             }
         }
@@ -263,8 +258,6 @@ struct TaskMetadata: Equatable, Sendable {
     enum TagKind: Equatable, Sendable {
         case due
         case priority(Int)
-        case done
-        case open
     }
 
     struct TagMatch: Equatable, Sendable {
@@ -276,10 +269,6 @@ struct TaskMetadata: Equatable, Sendable {
         let source = text as NSString
         var matches: [TagMatch] = []
         for match in Self.tags.matches(in: text, range: NSRange(location: 0, length: source.length)) {
-            if match.range(at: 1).location == NSNotFound {
-                matches.append(TagMatch(range: match.range, kind: .done))
-                continue
-            }
             var key = source.substring(with: match.range(at: 1)).lowercased()
             if key == "prio" || key == "pri" { key = "priority" }
             let rawRange = match.range(at: 2)
@@ -300,10 +289,6 @@ struct TaskMetadata: Equatable, Sendable {
                 if let level = parsePriority(trimmed) {
                     matches.append(TagMatch(range: tagRange, kind: .priority(level)))
                 }
-            case "status":
-                let status = trimmed.lowercased()
-                if status == "done" { matches.append(TagMatch(range: tagRange, kind: .done)) }
-                else if status == "open" { matches.append(TagMatch(range: tagRange, kind: .open)) }
             default:
                 break
             }
@@ -311,14 +296,6 @@ struct TaskMetadata: Equatable, Sendable {
         return matches
     }
 
-    static func togglingCompletion(in text: String) -> String {
-        if !TaskMetadata(text).done {
-            return text + (text.isEmpty || text.hasSuffix("\n") ? "" : "\n") + "#done"
-        }
-        let source = text as NSString
-        let expression = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}_])#(?:done\b|status:done\b)"#, options: [.caseInsensitive])
-        return expression.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: source.length), withTemplate: "")
-    }
 }
 
 /// Dictation edits a bounded selection, preserving every byte outside that selection.

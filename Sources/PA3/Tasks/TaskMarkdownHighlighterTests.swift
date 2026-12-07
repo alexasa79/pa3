@@ -104,7 +104,7 @@ func runMarkdownHighlighterTests() -> [String] {
         if case .taskTag = token.kind { return substring(fenced, token.range) }
         return nil
     }
-    check(tagTexts == ["#due:tomorrow", "#pri:1", "#done", "#status:open"],
+    check(tagTexts == ["#due:tomorrow", "#pri:1"],
           "highlights only valid task tags outside code blocks (got \(tagTexts))")
 
     // Notes mode disables task tag highlighting while keeping Markdown highlighting.
@@ -114,10 +114,10 @@ func runMarkdownHighlighterTests() -> [String] {
     check(fencedNoteTokens.contains { $0.kind == .codeBlock }, "notes mode still highlights Markdown")
 
     // Inline code suppresses task tags too.
-    let inlineTag = "Keep `#done` literal and highlight #done"
+    let inlineTag = "Keep `#pri:1` literal and highlight #pri:1"
     let inlineTagTokens = TaskMarkdownHighlighter.tokens(in: inlineTag, highlightTaskTags: true)
     let inlineMatchedTags = inlineTagTokens.filter { if case .taskTag = $0.kind { return true }; return false }
-    check(inlineMatchedTags.count == 1 && substring(inlineTag, inlineMatchedTags[0].range) == "#done"
+    check(inlineMatchedTags.count == 1 && substring(inlineTag, inlineMatchedTags[0].range) == "#pri:1"
           && inlineMatchedTags[0].range.location > 20, "task tags inside inline code are not highlighted")
 
     // 5. UTF-16 safety with Cyrillic and emoji.

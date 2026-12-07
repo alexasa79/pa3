@@ -27,8 +27,6 @@ enum PaperTheme {
         static let delimiter = adaptive(0x8C877C, 0x8B877D)
         static let tagDue = adaptive(0x245C8A, 0x7DC4F0)
         static let tagPriority = adaptive(0x9A4D1E, 0xE8A878)
-        static let tagDone = adaptive(0x2E6F52, 0x8CD1A4)
-        static let tagOpen = adaptive(0x65645B, 0xBCB8AD)
         static let tagBackground = adaptive(0xEFE8DA, 0x31342E)
         static let codeKeyword = adaptive(0x7A2E8A, 0xC99BFF)
         static let codeType = adaptive(0x1D6F6E, 0x76D4C6)

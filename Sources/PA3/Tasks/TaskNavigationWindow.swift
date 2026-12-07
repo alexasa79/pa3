@@ -164,6 +164,10 @@ final class TaskNavigationWindow: NSWindow {
             }
             return false
         }
+        if key == "t", model.activePane == .tasks, model.kind.supportsTaskMetadata {
+            if !event.isARepeat, let id = model.selectedTaskID { model.toggleCompletion(id) }
+            return true
+        }
         switch event.keyCode {
         case 36, 76, 124: model.enterPane(); return true
         case 53, 123: model.leavePane(); return true

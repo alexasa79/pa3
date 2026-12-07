@@ -29,6 +29,31 @@ func runTaskManagerTests() async -> [String] {
         let initial = try await store.open()
         check(initial.categories.map(\.name) == ["Home", "Work"], "initial categories")
         check(initial.projects.isEmpty && initial.tasks.isEmpty, "no invented projects or tasks")
+        let legacyURL = folder.appendingPathComponent("legacy.sqlite")
+        var legacyDB: OpaquePointer?
+        let legacyOpen = sqlite3_open(legacyURL.path, &legacyDB)
+        let legacySchema = sqlite3_exec(legacyDB, """
+            CREATE TABLE categories (id TEXT, name TEXT, position INTEGER);
+            CREATE TABLE projects (id TEXT, parent_id TEXT, category_id TEXT, name TEXT, position INTEGER);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT, description TEXT, position INTEGER, created_at TEXT, updated_at TEXT);
+            INSERT INTO tasks VALUES ('done', 'p', 'Task #status:open #done #status:invalid', 0, '', '');
+            INSERT INTO tasks VALUES ('open', 'p', 'Task #done #status:open', 1, '', '');
+            PRAGMA user_version = 1;
+            """, nil, nil, nil)
+        sqlite3_close(legacyDB)
+        check(legacyOpen == SQLITE_OK && legacySchema == SQLITE_OK, "creates a version 1 migration fixture")
+        let legacyStore = TaskStore(url: legacyURL)
+        let migrated = try await legacyStore.open()
+        check(migrated.tasks.map(\.isCompleted) == [true, false], "migration preserves the last valid legacy status")
+        try await legacyStore.toggleCompletion("done")
+        let reopenedLegacy = try await legacyStore.open()
+        check(reopenedLegacy.tasks.map(\.isCompleted) == [false, false]
+              && reopenedLegacy.tasks.map(\.body) == migrated.tasks.map(\.body),
+              "toggle persists across reopen and leaves legacy text intact")
+        try await legacyStore.saveTask("done", body: "Edited #status:done", expectedBody: migrated.tasks[0].body)
+        let editedLegacy = try await legacyStore.load()
+        check(editedLegacy.tasks.first?.isCompleted == false, "description edits cannot restore migrated status")
+
         let home = initial.categories[0].id
         let work = initial.categories[1].id
         let project = try await store.addProject(name: "Personal", categoryID: home, parentID: nil)
@@ -105,7 +130,8 @@ func runTaskManagerTests() async -> [String] {
         model.escapeDescription()
         check(await model.flush(), "leaving Insert saves the draft")
         let modelSaved = try await store.load()
-        check(modelSaved.tasks.first?.body == "A new subject\n#done\n", "model persists exact draft")
+        check(modelSaved.tasks.first?.body == "A new subject\n#done\n"
+              && modelSaved.tasks.first?.isCompleted == false, "writing a legacy tag leaves the task open")
         try await store.saveTask(id, body: "External edit", expectedBody: "A new subject\n#done\n")
         model.edit("My unsaved draft")
         check(!(await model.flush()) && model.conflict, "model retains a conflicting draft")
@@ -226,11 +252,6 @@ func runTaskManagerTests() async -> [String] {
         check(parsed.priority == nil && !parsed.warnings.isEmpty, "reject invalid priority \(invalid)")
     }
     check(TaskMetadata("#due:2026-01-01 #due:2026-01-02").due == "2026-01-02", "duplicate tag rule is deterministic")
-    check(TaskMetadata("Subject\n#done").done && TaskMetadata("#status:done").done, "completion lives in text")
-    let completed = TaskMetadata.togglingCompletion(in: "Subject\n#due:2026-11-15 #unknown:x")
-    check(TaskMetadata(completed).done && completed.contains("#unknown:x"), "completion preserves other tags")
-    check(!TaskMetadata(TaskMetadata.togglingCompletion(in: completed)).done, "completion can be undone in text")
-
     let exact = "Subject\n\n  Before  HERE\tשלום\n#due:2026-11-15\n"
     let insertion = TaskDictationInsertion(text: exact, selection: (exact as NSString).range(of: "HERE"))
     check(insertion.applying("replacement") == exact.replacingOccurrences(of: "HERE", with: "replacement"), "dictation preserves surrounding whitespace and tags")
@@ -316,14 +337,6 @@ private func runTaskTagPrecedenceTests() -> [String] {
     let trailingInvalid = TaskMetadata("#pri:2 #pri:9 #due:2026-11-23 #due:2026-02-30", referenceDate: nov23, calendar: utc)
     check(trailingInvalid.priority == 2 && trailingInvalid.due == "2026-11-23",
           "last valid tag is preserved when a later tag is invalid")
-
-    // Multiple status/#done tags: last tag wins.
-    check(!TaskMetadata("Task\n#done\n#status:open", referenceDate: nov23, calendar: utc).done,
-          "#status:open after #done reopens the task")
-    check(TaskMetadata("Task\n#status:open\n#done", referenceDate: nov23, calendar: utc).done,
-          "#done after #status:open marks the task done")
-    check(!TaskMetadata("Task\n#status:done\n#status:open", referenceDate: nov23, calendar: utc).done,
-          "#status:open after #status:done takes precedence")
 
     // Appending newer tags to a PersonalTask updates its cached metadata.
     var task = PersonalTask(id: "t", projectID: "p", body: "Follow up\n#pri:3 #due:2026-11-20")
@@ -526,6 +539,15 @@ private func runTaskSearchInteractionTests() async -> [String] {
         // Enter tasks pane and press / to open fuzzy search.
         check(window.handleTaskKey(event(code: 36)), "Return enters tasks pane")
         check(model.activePane == .tasks && model.selectedTaskID == t1, "tasks pane starts on first task")
+        let originalBody = model.selectedTask?.body
+        check(window.handleTaskKey(event("t", code: 17)), "t toggles the selected task from the list")
+        for _ in 0..<100 where model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        check(model.selectedTask?.isCompleted == true && model.selectedTask?.body == originalBody,
+              "t completes the task without editing the description")
+        check(window.handleTaskKey(event("t", code: 17)), "t reopens the selected task")
+        for _ in 0..<100 where model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        check(model.selectedTask?.isCompleted == false && model.selectedTask?.body == originalBody,
+              "t reopens the task without editing the description")
         check(window.handleTaskKey(event("/", code: 44)), "/ opens task search in tasks pane")
         check(model.isSearchingTasks, "task search dialog state is active")
         try? await Task.sleep(for: .milliseconds(80))

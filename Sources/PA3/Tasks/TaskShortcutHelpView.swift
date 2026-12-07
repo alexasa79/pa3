@@ -34,7 +34,7 @@ struct TaskShortcutHelpView: View {
                             Text("The first line is the subject. Metadata stays in the text:")
                             Text("#due:2026-11-15   #due:11/15/2026   #due:tomorrow   #due:+2w3d")
                                 .font(.system(size: 12, design: .monospaced))
-                            Text("#pri:p1   #prio:2   #priority:0   #done")
+                            Text("#pri:p1   #prio:2   #priority:0")
                                 .font(.system(size: 12, design: .monospaced))
                             Text("Relative #due: keywords and formulas (today, tomorrow, today+1w, +2w3d, +1m) expand to YYYY-MM-DD when leaving Insert mode.")
                         } else {
@@ -68,7 +68,7 @@ struct TaskShortcutHelpView: View {
                 "Command-N: also creates a \(item) from the \(item) list",
                 "dd: delete the selected \(item) from the list after confirmation",
                 "q / Q: save and close \(windowName) from lists or Normal mode", "Command-Q / W: save and close \(windowName), keeping PA3 running"
-            ]),
+            ] + (model.kind.supportsTaskMetadata ? ["t: toggle completion of the selected task"] : [])),
             ("\(editor) · navigation in Normal and Insert", [
                 "arrows: move the cursor", "Home / End: beginning / end of line",
                 "Ctrl/Option + ←/→: move by words", "⌘← / ⌘→: beginning / end of line",

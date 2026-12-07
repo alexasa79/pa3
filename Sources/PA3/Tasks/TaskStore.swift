@@ -110,17 +110,29 @@ actor TaskStore: TaskWorkspaceStore {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         return try access(writing: true, create: true) { db in
             let version = Int(try db.scalar("PRAGMA user_version") ?? "0") ?? 0
-            guard version <= 1 else { throw TaskStoreError.message("This database needs a newer version of PA3.") }
+            guard version <= 2 else { throw TaskStoreError.message("This database needs a newer version of PA3.") }
             if version == 0 {
                 try db.transaction {
                     try db.execute("CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, position INTEGER NOT NULL)")
                     try db.execute("CREATE TABLE projects (id TEXT PRIMARY KEY, parent_id TEXT REFERENCES projects(id) ON DELETE RESTRICT, category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE RESTRICT, name TEXT NOT NULL, position INTEGER NOT NULL)")
-                    try db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT, description TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+                    try db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT, description TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)))")
                     try db.execute("CREATE INDEX projects_parent ON projects(parent_id)")
                     try db.execute("CREATE INDEX tasks_project ON tasks(project_id)")
                     try db.execute("INSERT INTO categories VALUES (?, 'Home', 0)", [UUID().uuidString])
                     try db.execute("INSERT INTO categories VALUES (?, 'Work', 1)", [UUID().uuidString])
-                    try db.execute("PRAGMA user_version = 1")
+                    try db.execute("PRAGMA user_version = 2")
+                }
+            }
+            if version == 1 {
+                try backupIfNeeded(db)
+                try db.transaction {
+                    try db.execute("ALTER TABLE tasks ADD COLUMN completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1))")
+                    for row in try db.rows("SELECT id, description FROM tasks") {
+                        if Self.legacyCompletion(in: row["description"]!) {
+                            try db.execute("UPDATE tasks SET completed = 1 WHERE id = ?", [row["id"]!])
+                        }
+                    }
+                    try db.execute("PRAGMA user_version = 2")
                 }
             }
             return try Self.snapshot(db)
@@ -203,7 +215,7 @@ actor TaskStore: TaskWorkspaceStore {
         try mutate { db in
             let id = UUID().uuidString
             let now = ISO8601DateFormatter().string(from: Date())
-            try db.execute("INSERT INTO tasks VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM tasks), ?, ?)", [id, projectID, body, now, now])
+            try db.execute("INSERT INTO tasks (id, project_id, description, position, created_at, updated_at) VALUES (?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM tasks), ?, ?)", [id, projectID, body, now, now])
             return id
         }
     }
@@ -211,6 +223,14 @@ actor TaskStore: TaskWorkspaceStore {
     func saveTask(_ id: String, body: String, expectedBody: String) throws {
         try mutate { db in
             try db.execute("UPDATE tasks SET description = ?, updated_at = ? WHERE id = ? AND description = ?", [body, ISO8601DateFormatter().string(from: Date()), id, expectedBody])
+            guard db.changedRows == 1 else { throw TaskStoreError.conflict }
+        }
+    }
+
+    func toggleCompletion(_ id: String) throws {
+        try mutate { db in
+            try db.execute("UPDATE tasks SET completed = 1 - completed, updated_at = ? WHERE id = ?",
+                           [ISO8601DateFormatter().string(from: Date()), id])
             guard db.changedRows == 1 else { throw TaskStoreError.conflict }
         }
     }
@@ -234,11 +254,34 @@ actor TaskStore: TaskWorkspaceStore {
         return trimmed
     }
 
+    // Preserve the old last-valid-tag rule when importing a version 1 database.
+    private static let legacyStatusTags = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_])#(?:status:([^\s#]+)|done\b)"#,
+        options: .caseInsensitive
+    )
+
+    private static func legacyCompletion(in body: String) -> Bool {
+        let source = body as NSString
+        for match in legacyStatusTags.matches(in: body, range: NSRange(location: 0, length: source.length)).reversed() {
+            let value = match.range(at: 1)
+            if value.location == NSNotFound { return true }
+            switch source.substring(with: value).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!?)]}")).lowercased() {
+            case "done": return true
+            case "open": return false
+            default: continue
+            }
+        }
+        return false
+    }
+
     private static func snapshot(_ db: TaskSQL) throws -> TaskSnapshot {
         TaskSnapshot(
             categories: try db.rows("SELECT * FROM categories ORDER BY position, id").map { TaskCategory(id: $0["id"]!, name: $0["name"]!) },
             projects: try db.rows("SELECT * FROM projects ORDER BY position, id").map { TaskProject(id: $0["id"]!, parentID: $0["parent_id"], categoryID: $0["category_id"]!, name: $0["name"]!) },
-            tasks: try db.rows("SELECT * FROM tasks ORDER BY position, id").map { PersonalTask(id: $0["id"]!, projectID: $0["project_id"]!, body: $0["description"]!) })
+            tasks: try db.rows("SELECT * FROM tasks ORDER BY position, id").map { row in
+                PersonalTask(id: row["id"]!, projectID: row["project_id"]!, body: row["description"]!,
+                             isCompleted: row["completed"] == "1")
+            })
     }
 
     private func mutate<T>(_ action: (TaskSQL) throws -> T) throws -> T {

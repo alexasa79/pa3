@@ -311,12 +311,12 @@ struct TaskManagerView: View {
                         let title = task.isUntitled ? model.kind.untitledTitle : task.subject
                         HStack(alignment: .top, spacing: 8) {
                             if model.kind.supportsTaskMetadata {
-                                Button { model.toggleCompletion(task) } label: { Image(systemName: task.metadata.done ? "checkmark.circle.fill" : "circle") }
-                                    .buttonStyle(.plain).help(task.metadata.done ? "Reopen task" : "Complete task with #done")
+                                Button { model.toggleCompletion(task.id) } label: { Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle") }
+                                    .buttonStyle(.plain).help(task.isCompleted ? "Reopen task" : "Complete task")
                             }
                             VStack(alignment: .leading, spacing: model.kind == .notes ? 1 : 4) {
                                 Text(title).fontWeight(.bold).lineLimit(2)
-                                    .strikethrough(model.kind.supportsTaskMetadata && task.metadata.done)
+                                    .strikethrough(model.kind.supportsTaskMetadata && task.isCompleted)
                                 if let timestamp = task.noteTimestamp {
                                     Text(timestamp)
                                         .font(.system(size: 10))

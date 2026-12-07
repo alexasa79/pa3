@@ -415,8 +415,6 @@ enum TaskMarkdownHighlighter {
         switch kind {
         case .due: return PaperTheme.Syntax.tagDue
         case .priority: return PaperTheme.Syntax.tagPriority
-        case .done: return PaperTheme.Syntax.tagDone
-        case .open: return PaperTheme.Syntax.tagOpen
         }
     }
 
