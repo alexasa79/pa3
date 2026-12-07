@@ -51,6 +51,11 @@ task-manager-test:
 	swift build
 	.build/debug/pa3 --task-manager-test
 
+.PHONY: editor-scroll-live-test
+editor-scroll-live-test:
+	swift build
+	.build/debug/pa3 --task-manager-test --scroll-live
+
 # Deterministic test of preview publication during disputed boundary verification.
 transcription-scheduling-test:
 	swift build

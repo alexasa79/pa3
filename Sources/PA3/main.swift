@@ -8,7 +8,11 @@ if CommandLine.arguments.contains("--task-manager-test") {
     testApp.setActivationPolicy(.accessory)
     Task { @MainActor in
         let failures: [String]
-        if CommandLine.arguments.contains("--text-grid-only") { failures = runTaskLineNumberTests() }
+        if CommandLine.arguments.contains("--scroll-live") {
+            do { failures = try await runTaskScrollLiveCheck() }
+            catch { failures = ["scroll check failed: \(error)"] }
+        }
+        else if CommandLine.arguments.contains("--text-grid-only") { failures = runTaskLineNumberTests() }
         else if CommandLine.arguments.contains("--editing-only") {
             failures = runTaskEditorParityTests() + runTaskTextNavigationTests() + runTaskLineNumberTests()
         }

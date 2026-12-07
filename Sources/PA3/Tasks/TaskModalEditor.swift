@@ -976,8 +976,46 @@ final class TaskModalTextView: NSTextView {
                 }
             }
         }
-        scrollRangeToVisible(selectedRange())
+        if (motion == .up || motion == .down), selectedRange().length == 0 {
+            revealCaretLine()
+        } else {
+            scrollRangeToVisible(selectedRange())
+        }
         return true
+    }
+
+    /// firstRect(forCharacterRange:) is an input-method query and may be empty
+    /// outside the viewport. TextKit's line fragments stay in document coordinates.
+    private func revealCaretLine() {
+        guard let layout = layoutManager, let container = textContainer,
+              let scroll = enclosingScrollView else { return }
+        let selection = selectedRange()
+        let length = textStorage?.length ?? 0
+        guard length > 0, selection.location <= length else { return }
+        layout.ensureLayout(forCharacterRange: selection)
+        let fragment: NSRect
+        if selection.location == length, layout.extraLineFragmentTextContainer === container {
+            fragment = layout.extraLineFragmentRect
+        } else {
+            var index = min(selection.location, length - 1)
+            if selectionAffinity == .upstream, index == selection.location,
+               index > TaskEditorText.line(string as NSString, at: index).range.location {
+                index -= 1
+            }
+            fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: index), effectiveRange: nil)
+        }
+        let clip = scroll.contentView
+        let line = clip.convert(fragment.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y), from: self)
+        var bounds = clip.bounds
+        if line.minY < bounds.minY {
+            bounds.origin.y = line.minY
+        } else if line.maxY > bounds.maxY {
+            bounds.origin.y = line.maxY - bounds.height
+        } else {
+            return
+        }
+        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     private func handleCommand(_ event: NSEvent) -> Bool {

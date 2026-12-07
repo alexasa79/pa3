@@ -26,12 +26,14 @@ func runTaskTextNavigationTests() -> [String] {
 
     let characters: [UInt16: String] = [123: "\u{f702}", 124: "\u{f703}", 125: "\u{f701}", 126: "\u{f700}",
                                        115: "\u{f729}", 119: "\u{f72b}", 116: "\u{f72c}", 121: "\u{f72d}"]
-    func press(_ code: UInt16, flags: NSEvent.ModifierFlags = [], text: String? = nil, equivalent: Bool = false) {
+    func press(_ code: UInt16, flags: NSEvent.ModifierFlags = [], text: String? = nil,
+               equivalent: Bool = false, repeating: Bool = false) {
         let key = text ?? characters[code] ?? ""
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
                                     windowNumber: window.windowNumber, context: nil, characters: key,
-                                    charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+                                    charactersIgnoringModifiers: key, isARepeat: repeating, keyCode: code)!
         if equivalent { check(editor.performKeyEquivalent(with: event), "Command navigation is handled before menu equivalents") }
+        else if repeating { window.sendEvent(event) }
         else { editor.keyDown(with: event) }
     }
 
@@ -204,6 +206,26 @@ func runTaskTextNavigationTests() -> [String] {
         editor.display(documentID: "pages-\(mode)", body: longBody)
         editor.setMode(mode)
         editor.sizeToFit()
+        for (code, start) in [(UInt16(125), 0), (UInt16(126), longBody.utf16.count)] {
+            editor.setSelectedRange(NSRange(location: start, length: 0))
+            press(code)
+            let initialY = scroll.contentView.bounds.minY
+            let initialScroller = scroll.verticalScroller?.doubleValue ?? 0
+            var caretStayedVisible = true
+            for _ in 0..<25 {
+                press(code, repeating: true)
+                let screenCaret = editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil)
+                let caret = editor.convert(window.convertFromScreen(screenCaret), from: nil)
+                caretStayedVisible = caretStayedVisible && caret.height > 0
+                    && caret.midY >= editor.visibleRect.minY && caret.midY <= editor.visibleRect.maxY
+            }
+            let finalY = scroll.contentView.bounds.minY
+            let finalScroller = scroll.verticalScroller?.doubleValue ?? 0
+            check(caretStayedVisible && (code == 125 ? finalY > initialY : finalY < initialY),
+                  "\(mode) repeated vertical arrows keep the caret visible before key-up")
+            check(code == 125 ? finalScroller > initialScroller : finalScroller < initialScroller,
+                  "\(mode) repeated vertical arrows update the scrollbar before key-up")
+        }
         editor.setSelectedRange(NSRange(location: 0, length: 0))
         editor.scrollRangeToVisible(editor.selectedRange())
         press(121)
