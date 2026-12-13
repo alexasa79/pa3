@@ -103,6 +103,52 @@ func runGlobalShortcutsTests() -> [String] {
     var saves = 0
     let settings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let controls = buttons(in: settings.window!.contentView!)
+    func findControl<T: NSControl>(_ type: T.Type, in view: NSView) -> T? {
+        if let control = view as? T, control.accessibilityLabel() == "Narration speed" { return control }
+        return view.subviews.lazy.compactMap { findControl(type, in: $0) }.first
+    }
+    let content = settings.window!.contentView!
+    guard let speed = findControl(NSTextField.self, in: content),
+          let stepper = findControl(NSStepper.self, in: content) else {
+        return failures + ["missing narration speed field or stepper"]
+    }
+    check(speed.isEditable && speed.stringValue == "1.05", "editable narration speed defaults to 1.05×")
+    check(stepper.minValue == 0.5 && stepper.maxValue == 2 && stepper.increment == 0.1 && !stepper.valueWraps,
+          "narration speed steps by 0.1× within 0.5× to 2×")
+    func typeSpeed(_ text: String) {
+        speed.stringValue = text
+        NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: speed)
+    }
+    func clickStep(up: Bool) {
+        content.layoutSubtreeIfNeeded()
+        let point = NSPoint(x: stepper.bounds.midX, y: stepper.bounds.height * (up == stepper.isFlipped ? 0.25 : 0.75))
+        func mouse(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: stepper.convert(point, to: nil), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: settings.window!.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(mouse(.leftMouseUp), atStart: true)
+        stepper.mouseDown(with: mouse(.leftMouseDown))
+    }
+    clickStep(up: true)
+    check(speed.stringValue == "1.15", "increment preserves the hundredths digit")
+    typeSpeed("1.37")
+    clickStep(up: false)
+    check(speed.stringValue == "1.27", "decrement starts from the typed speed")
+    typeSpeed("1.95")
+    clickStep(up: true)
+    check(speed.stringValue == "2.0", "increment stops at 2×")
+    typeSpeed("0.55")
+    clickStep(up: false)
+    check(speed.stringValue == "0.5", "decrement stops at 0.5×")
+    check(NarrationSpeed.parsePercent("") == 105 && NarrationSpeed.parsePercent("1,25") == 125
+          && NarrationSpeed.parsePercent("abc") == nil && NarrationSpeed.parsePercent("1.234") == nil,
+          "empty, decimal comma, and invalid narration speed input")
+    typeSpeed("2.1")
+    controls.first { $0.title == "Save" }!.performClick(nil)
+    check(saves == 0 && NarrationSpeed.percent(in: preferences) == 105, "invalid speed blocks Save")
+    typeSpeed("1.37")
+    check(NarrationSpeed.percent(in: preferences) == 105, "changing narration speed edits only the draft")
     let record = controls.first { $0.tag == GlobalShortcutAction.dictation.rawValue }!
     check(controls.contains { $0.tag == GlobalShortcutAction.tasks.rawValue && $0.title == "⌃⌥⌘T" },
           "settings includes an editable task-manager shortcut")
@@ -128,9 +174,13 @@ func runGlobalShortcutsTests() -> [String] {
     let saved = manager.configuration
     let cancelSettings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let cancelControls = buttons(in: cancelSettings.window!.contentView!)
+    let reopenedSpeed = findControl(NSTextField.self, in: cancelSettings.window!.contentView!)
+    check(reopenedSpeed?.stringValue == "1.37", "saved narration speed survives reopening settings")
+    reopenedSpeed?.stringValue = "2.0"
     cancelControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
     storageField(in: cancelSettings.window!.contentView!)?.stringValue = storageFolder.path
     cancelControls.first { $0.title == "Cancel" }!.performClick(nil)
+    check(NarrationSpeed.percent(in: preferences) == 137, "Cancel discards narration speed changes")
     check(WorkspaceStorage.directory(preferences: preferences) == WorkspaceStorage.defaultDirectory(),
           "Cancel discards the folder change")
     check(manager.configuration == saved && saves == 1, "Cancel discards restored defaults")
@@ -139,6 +189,7 @@ func runGlobalShortcutsTests() -> [String] {
     defaultsControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
     storageField(in: defaultsSettings.window!.contentView!)?.stringValue = storageFolder.path
     defaultsControls.first { $0.title == "Save" }!.performClick(nil)
+    check(NarrationSpeed.percent(in: preferences) == 137, "restoring shortcuts preserves narration speed")
     check(WorkspaceStorage.directory(preferences: preferences).path == storageFolder.path,
           "Save persists the selected notes and tasks folder")
     check(manager.configuration == defaults && .load(from: preferences) == defaults, "Restore defaults saves original combinations")

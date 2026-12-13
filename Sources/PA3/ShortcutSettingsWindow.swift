@@ -1,13 +1,15 @@
 import AppKit
 
 @MainActor
-final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelegate {
+final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private let shortcuts: GlobalShortcutManager
     private let onSave: () -> Void
     private let preferences: UserDefaults
     private var draft: GlobalShortcutConfiguration
     private var buttons: [GlobalShortcutAction: NSButton] = [:]
     private let message = NSTextField(wrappingLabelWithString: "")
+    private let narrationSpeed = NSTextField()
+    private let speedStepper = NSStepper()
     private let storagePath = NSTextField()
     private var recording: GlobalShortcutAction?
 
@@ -17,7 +19,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         self.onSave = onSave
         self.preferences = preferences
         draft = shortcuts.configuration
-        let window = ShortcutRecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 560),
+        let window = ShortcutRecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 550),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "PA3 Settings"
@@ -36,7 +38,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 16
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(stack)
@@ -48,9 +50,17 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
             stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -24)
         ])
 
+        let headingFont = NSFont.boldSystemFont(ofSize: 15)
         let shortcutsLabel = NSTextField(labelWithString: "Keyboard shortcuts")
-        shortcutsLabel.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        stack.addArrangedSubview(shortcutsLabel)
+        shortcutsLabel.font = headingFont
+        shortcutsLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let defaults = NSButton(title: "Restore shortcut defaults", target: self, action: #selector(restoreDefaults))
+        defaults.bezelStyle = .rounded
+        let shortcutsHeader = NSStackView(views: [shortcutsLabel, defaults])
+        shortcutsHeader.alignment = .centerY
+        shortcutsHeader.distribution = .fill
+        stack.addArrangedSubview(shortcutsHeader)
+        shortcutsHeader.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let instructions = NSTextField(wrappingLabelWithString:
             "Click a shortcut, then press a key with Control, Option, or Command. Press Escape to cancel recording. Changes apply after saving.")
@@ -79,9 +89,49 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
             ])
         }
 
+        let divider = NSBox()
+        divider.boxType = .separator
+        if let lastRow = stack.arrangedSubviews.last { stack.setCustomSpacing(18, after: lastRow) }
+        stack.addArrangedSubview(divider)
+        divider.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.setCustomSpacing(18, after: divider)
+
+        let generalLabel = NSTextField(labelWithString: "General")
+        generalLabel.font = headingFont
+        stack.addArrangedSubview(generalLabel)
+
+        let speedLabel = NSTextField(labelWithString: "Narration speed")
+        let speedHelp = NSTextField(labelWithString: "0.5× to 2×. Chrome has its own speed setting.")
+        speedHelp.textColor = .secondaryLabelColor
+        let speedText = NSStackView(views: [speedLabel, speedHelp])
+        speedText.orientation = .vertical
+        speedText.alignment = .leading
+        speedText.spacing = 4
+        speedText.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        narrationSpeed.setAccessibilityLabel(speedLabel.stringValue)
+        narrationSpeed.alignment = .right
+        narrationSpeed.placeholderString = String(Double(NarrationSpeed.defaultPercent) / 100)
+        narrationSpeed.delegate = self
+        speedStepper.setAccessibilityLabel(speedLabel.stringValue)
+        speedStepper.minValue = Double(NarrationSpeed.range.lowerBound) / 100
+        speedStepper.maxValue = Double(NarrationSpeed.range.upperBound) / 100
+        speedStepper.increment = 0.1
+        speedStepper.valueWraps = false
+        speedStepper.target = self
+        speedStepper.action = #selector(stepSpeed)
+        speedStepper.doubleValue = Double(NarrationSpeed.percent(in: preferences)) / 100
+        stepSpeed()
+        let speedRow = NSStackView(views: [speedText, narrationSpeed, NSTextField(labelWithString: "×"), speedStepper])
+        speedRow.alignment = .centerY
+        speedRow.distribution = .fill
+        speedRow.spacing = 5
+        stack.addArrangedSubview(speedRow)
+        speedRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        narrationSpeed.widthAnchor.constraint(equalToConstant: 70).isActive = true
+
         let storageLabel = NSTextField(labelWithString: "Notes and tasks folder")
-        storageLabel.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
         stack.addArrangedSubview(storageLabel)
+        stack.setCustomSpacing(5, after: storageLabel)
         storagePath.stringValue = (WorkspaceStorage.directory(preferences: preferences).path as NSString).abbreviatingWithTildeInPath
         storagePath.placeholderString = "~/.pa3"
         storagePath.setAccessibilityLabel(storageLabel.stringValue)
@@ -89,6 +139,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         let browse = NSButton(title: "Choose…", target: self, action: #selector(chooseStorageFolder))
         let storageRow = NSStackView(views: [storagePath, browse])
         stack.addArrangedSubview(storageRow)
+        stack.setCustomSpacing(5, after: storageRow)
         storageRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         let storageHelp = NSTextField(wrappingLabelWithString:
             "Leave blank to use ~/.pa3. Folder changes apply after restarting PA3. Existing files stay in their current folder.")
@@ -102,18 +153,28 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         message.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         message.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
 
-        let defaults = NSButton(title: "Restore shortcut defaults", target: self, action: #selector(restoreDefaults))
         let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancel))
         cancel.keyEquivalent = "\u{1b}"
         let save = NSButton(title: "Save", target: self, action: #selector(save))
         save.keyEquivalent = "\r"
-        for button in [defaults, cancel, save] { button.bezelStyle = .rounded }
+        for button in [cancel, save] { button.bezelStyle = .rounded }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let footer = NSStackView(views: [defaults, spacer, cancel, save])
+        let footer = NSStackView(views: [spacer, cancel, save])
         footer.spacing = 8
         stack.addArrangedSubview(footer)
         footer.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if let percent = NarrationSpeed.parsePercent(narrationSpeed.stringValue) {
+            speedStepper.doubleValue = Double(percent) / 100
+        }
+    }
+
+    @objc private func stepSpeed() {
+        // Round away binary floating-point noise after repeated 0.1 steps.
+        narrationSpeed.stringValue = String((speedStepper.doubleValue * 100).rounded() / 100)
     }
 
     @objc private func recordShortcut(_ sender: NSButton) {
@@ -192,6 +253,11 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
 
     @objc private func save() {
         stopRecording()
+        guard let speed = NarrationSpeed.parsePercent(narrationSpeed.stringValue) else {
+            message.stringValue = "Enter a narration speed from 0.5 to 2 with up to two decimal places."
+            narrationSpeed.selectText(nil)
+            return
+        }
         guard let directory = selectedStorageDirectory else {
             message.stringValue = "Enter an absolute folder path or choose a folder."
             return
@@ -209,6 +275,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
             return
         }
         WorkspaceStorage.saveDirectory(directory, preferences: preferences)
+        preferences.set(speed, forKey: NarrationSpeed.preferencesKey)
         onSave()
         close()
     }

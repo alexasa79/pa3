@@ -1,6 +1,32 @@
 @preconcurrency import AVFoundation
 import Foundation
 
+enum NarrationSpeed {
+    static let preferencesKey = "narrationSpeedPercent"
+    static let defaultPercent = 105
+    static let range = 50...200
+
+    static func percent(in preferences: UserDefaults) -> Int {
+        let saved = preferences.integer(forKey: preferencesKey)
+        return range.contains(saved) ? saved : defaultPercent
+    }
+
+    static func parsePercent(_ text: String) -> Int? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return defaultPercent }
+        guard let rate = Double(value.replacingOccurrences(of: ",", with: ".")),
+              rate.isFinite, let percent = Int(exactly: (rate * 100).rounded()),
+              range.contains(percent), Double(percent) / 100 == rate else { return nil }
+        return percent
+    }
+
+    static func apply(to player: AVAudioPlayer, preferences: UserDefaults = .standard) {
+        // Enable pitch-preserving playback before preparing each new piece.
+        player.enableRate = true
+        player.rate = Float(percent(in: preferences)) / 100
+    }
+}
+
 enum NarrationAudio {
     enum Invalid: LocalizedError {
         case silence

@@ -114,6 +114,7 @@ private func runNarrationExportTests() async -> Int32 {
         try file.read(into: buffer)
         guard file.length == 480, abs(buffer.floatChannelData![0][0] - 0.1) < 0.001,
               abs(buffer.floatChannelData![0][240] - 0.2) < 0.001 else { return 1 }
+        try checkNarrationSpeed(wav: audio.body)
         guard request("DELETE", path).status == 200, request("GET", path + "/audio").status == 404 else { return 1 }
         let oversized = try JSONSerialization.data(withJSONObject: ["text": String(repeating: "x", count: 4001), "output": "audio"])
         guard service.submit(oversized).status == 422 else { return 1 }
@@ -128,6 +129,21 @@ private func runNarrationExportTests() async -> Int32 {
         print("FAIL audio export: \(error)")
         return 1
     }
+}
+
+private func checkNarrationSpeed(wav: Data) throws {
+    let suite = "PA3-speed-tests-\(UUID().uuidString)"
+    let preferences = UserDefaults(suiteName: suite)!
+    defer { preferences.removePersistentDomain(forName: suite) }
+    for (percent, expected) in [(50, 0.5), (100, 1.0), (137, 1.37), (150, 1.5), (200, 2.0), (999, 1.05)] {
+        preferences.set(percent, forKey: NarrationSpeed.preferencesKey)
+        let player = try AVAudioPlayer(data: wav)
+        NarrationSpeed.apply(to: player, preferences: preferences)
+        guard player.enableRate, abs(player.rate - Float(expected)) < 0.001 else {
+            throw NarrationText.Invalid("Expected playback at \(expected)×, got \(player.rate)×")
+        }
+    }
+    print("PASS native narration speed and invalid preference recovery")
 }
 
 @MainActor

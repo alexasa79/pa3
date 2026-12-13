@@ -294,9 +294,7 @@ final class NarrationService: NSObject, AVAudioPlayerDelegate {
             do {
                 let player = try AVAudioPlayer(contentsOf: path)
                 player.delegate = self
-                // AVAudioPlayer rate adjustment preserves pitch; enable before preparing.
-                player.enableRate = true
-                player.rate = 1.05
+                NarrationSpeed.apply(to: player)
                 player.prepareToPlay()
                 guard player.play() else { throw NarrationText.Invalid("Audio output could not start") }
                 self.player = player
