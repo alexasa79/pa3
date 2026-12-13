@@ -21,7 +21,7 @@ struct TaskEditorView: NSViewRepresentable {
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
         editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isContinuousSpellCheckingEnabled = false
+        editor.isContinuousSpellCheckingEnabled = model.kind == .notes
         editor.allowsUndo = true
         editor.usesFindBar = true
         editor.isIncrementalSearchingEnabled = true
@@ -99,6 +99,7 @@ final class TaskModalTextView: NSTextView {
     private var documentTexts: [String: String] = [:]
     private var groupedInsertion = false
     private var lastReflow: (cursor: Int, rulerIndex: Int)?
+    private var ignoredSpellingsByDocument: [String: [String]] = [:]
     var onChange: ((String) -> Void)?
     var onMode: ((TaskEditorMode) -> Void)?
     var onDictation: (() -> Void)?
@@ -112,6 +113,14 @@ final class TaskModalTextView: NSTextView {
         guard id != documentID || body != string else { return false }
         lastReflow = nil
         let switching = id != documentID
+        if switching, isContinuousSpellCheckingEnabled {
+            let checker = NSSpellChecker.shared
+            if let documentID {
+                ignoredSpellingsByDocument[documentID] = checker.ignoredWords(inSpellDocumentWithTag: spellCheckerDocumentTag)
+            }
+            checker.setIgnoredWords(id.flatMap { ignoredSpellingsByDocument[$0] } ?? [],
+                                    inSpellDocumentWithTag: spellCheckerDocumentTag)
+        }
         if let documentID { documentTexts[documentID] = string }
         // Rendering a document must not publish a mode change back into SwiftUI.
         // The model supplies the mode separately in updateNSView.
@@ -293,6 +302,57 @@ final class TaskModalTextView: NSTextView {
         textStorage?.replaceCharacters(in: range, with: text)
         setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
         didChangeText()
+    }
+
+    private func showSpellingSuggestions(at point: Int) {
+        guard let window, let documentID, point < (string as NSString).length else { return }
+        let snapshot = string
+        let checker = NSSpellChecker.shared
+        let tag = spellCheckerDocumentTag
+        let wordRange = selectionRange(forProposedRange: NSRange(location: point, length: 0),
+                                       granularity: .selectByWord)
+        let word = (snapshot as NSString).substring(with: wordRange)
+        let spelling = checker.checkSpelling(of: word, startingAt: 0, language: nil,
+                                             wrap: false, inSpellDocumentWithTag: tag, wordCount: nil)
+        guard spelling.location != NSNotFound else { return }
+        let range = NSRange(location: wordRange.location + spelling.location, length: spelling.length)
+        guard NSLocationInRange(point, range) else { return }
+
+        let menu = NSMenu(title: "Spelling")
+        let guesses = checker.guesses(forWordRange: range, in: snapshot, language: nil,
+                                      inSpellDocumentWithTag: tag) ?? []
+        for guess in guesses {
+            let item = menu.addItem(withTitle: guess, action: #selector(performSpellingAction(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = guess
+        }
+        if !guesses.isEmpty { menu.addItem(.separator()) }
+        let ignore = menu.addItem(withTitle: "Ignore Spelling", action: #selector(performSpellingAction(_:)), keyEquivalent: "")
+        ignore.target = self
+
+        scrollRangeToVisible(range)
+        let wordRect = firstRect(forCharacterRange: range, actualRange: nil)
+        let anchor = convert(window.convertFromScreen(wordRect), from: nil)
+        spellingMenuContext = (documentID, snapshot, range)
+        defer { spellingMenuContext = nil }
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.minX, y: isFlipped ? anchor.maxY : anchor.minY), in: self)
+    }
+
+    private var spellingMenuContext: (documentID: String, snapshot: String, range: NSRange)?
+
+    @objc private func performSpellingAction(_ item: NSMenuItem) {
+        guard let context = spellingMenuContext, isEditable, mode == .normal,
+              documentID == context.documentID, string == context.snapshot else { return }
+        if let replacement = item.representedObject as? String {
+            replace(context.range, with: replacement)
+            clampNormalCursor()
+        } else {
+            let word = (string as NSString).substring(with: context.range)
+            NSSpellChecker.shared.ignoreWord(word, inSpellDocumentWithTag: spellCheckerDocumentTag)
+            setSpellingState(0, range: context.range)
+            checkText(in: NSRange(location: 0, length: (string as NSString).length),
+                      types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: [:])
+        }
     }
 
     @discardableResult
@@ -755,6 +815,10 @@ final class TaskModalTextView: NSTextView {
             let operation = pending
             pending = ""; pendingCount = 1; countText = ""
             if operation == "g" { if key == "g" { moveToBeginningOfDocument(nil) }; return }
+            if operation == "z" {
+                if key == "=" { showSpellingSuggestions(at: point) }
+                return
+            }
             if operation == ">" || operation == "<" {
                 if key == operation {
                     indentLines(increase: operation == ">", count: count)
@@ -808,6 +872,7 @@ final class TaskModalTextView: NSTextView {
         case "0": setSelectedRange(NSRange(location: TaskEditorText.line(source, at: point).range.location, length: 0))
         case "$": setSelectedRange(NSRange(location: TaskEditorText.lastCharacter(source, at: point), length: 0))
         case "g": pending = "g"
+        case "z" where isContinuousSpellCheckingEnabled: pending = "z"
         case "G":
             var last = TaskEditorText.line(source, at: source.length)
             if last.range.length == 0, last.range.location > 0 { last = TaskEditorText.line(source, at: last.range.location - 1) }

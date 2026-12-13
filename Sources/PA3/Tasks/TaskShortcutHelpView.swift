@@ -92,7 +92,7 @@ struct TaskShortcutHelpView: View {
                 "G, A, Control-Space: append dictation at the end",
                 "J: join lines", ">> / <<: indent / unindent by 4 spaces", ".: repeat the last change", "u / U / Control-R: undo / redo / redo", "/ or Command-F: find text",
                 "Command-S: retry saving in Normal mode"
-            ]),
+            ] + (model.kind == .notes ? ["z=: show spelling suggestions for the word under the cursor"] : [])),
             ("\(editor) · Insert mode", [
                 "Escape: save and return to Normal, keeping the \(editorLower) focused",
                 "Tab / Shift-Tab: indent / unindent by 4 spaces",
