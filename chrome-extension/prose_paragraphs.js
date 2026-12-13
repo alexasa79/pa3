@@ -2,7 +2,7 @@
   const SELECTOR = '.reedah-prose-paragraph';
   const ARTICLE_SELECTOR = 'article, [role="article"], .entry-content, .post-body, [itemprop~="articleBody"]';
   const ROOT_SELECTOR = `${ARTICLE_SELECTOR}, main, [role="main"], .prose`;
-  const EXCLUDED = 'nav, footer, aside, form, button, input, textarea, select, option, summary, pre, script, style, template, svg, math, [hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="button"], [role="menu"], [role="menubar"], [role="tablist"], [role="toolbar"], [contenteditable]:not([contenteditable="false" i])';
+  const EXCLUDED = 'nav, footer, aside, form, button, input, textarea, select, option, summary, pre, script, style, template, svg, math, [hidden], [inert], [aria-hidden="true"], [role="navigation"], [role="button"], [role="menu"], [role="menubar"], [role="tablist"], [role="toolbar"]';
   const wrappers = new Set();
   const blankLineWrappers = new WeakSet();
   const marked = new Map();
@@ -48,8 +48,10 @@
   }
 
   function prepareBlankLines(document, mathSelector) {
+    const {EDITABLE_SELECTOR, rootFor} = globalThis.ReedahEditorNarration;
     for (const root of document.querySelectorAll('p, [role="paragraph"], div.mdx-p, blockquote')) {
       if (root.closest(EXCLUDED) || root.closest(SELECTOR) || root.querySelector(SELECTOR) ||
+          rootFor(root) || root.querySelector(EDITABLE_SELECTOR) ||
           root.closest(mathSelector) || excludedHeader(root) || isHidden(root)) continue;
       let container = root;
       // LinkedIn wraps a complete post in one P > SPAN, with BR pairs rather
@@ -104,8 +106,11 @@
 
   // A quotation is a container when it has paragraph/block children. Preserve
   // a bare inline quotation as one target, but never flatten its nested prose.
-  function isStructuralQuote(el, semanticSelector, mathSelector) {
+  function isStructuralQuote(el, semanticSelector, mathSelector, editorRoot) {
     if (!el || el.tagName !== 'BLOCKQUOTE') return false;
+    // Keep a single editor paragraph anchored to the visible quotation box.
+    if (editorRoot && el.children.length === 1 && el.firstElementChild.matches('p, [role="paragraph"]') &&
+        !isStructuralParagraph(el.firstElementChild, mathSelector)) return false;
     return [...el.querySelectorAll('*')].some(child => {
       if (child.closest(mathSelector) || child.closest(EXCLUDED) || isHidden(child)) return false;
       if (child.matches(semanticSelector)) return true;
@@ -154,21 +159,22 @@
   }
 
   function prepare(document, semanticSelector, customSelector, mathSelector) {
+    const {EDITABLE_SELECTOR, rootFor} = globalThis.ReedahEditorNarration;
     const isBoundary = node => {
       if (node.nodeType === 3) return false;
       if (node.nodeType !== 1) return true;
-      if (node.matches(`br, ${EXCLUDED}, ${semanticSelector}`)) return true;
-      if (node.querySelector(semanticSelector)) return true;
+      if (node.matches(`br, ${EXCLUDED}, ${semanticSelector}, ${EDITABLE_SELECTOR}`)) return true;
+      if (node.querySelector(`${semanticSelector}, ${EDITABLE_SELECTOR}`)) return true;
       const display = document.defaultView.getComputedStyle(node).display;
       return display !== 'inline' && display !== 'contents';
     };
     // Pages can turn a leaf block into a mixed container after activation.
     // Release its previous ownership so new children and old bare text both scan.
     for (const [el, hadClass] of marked) {
-      if (!el.isConnected || [...el.childNodes].some(isBoundary)) unmark(el, hadClass);
+      if (!el.isConnected || rootFor(el) || [...el.childNodes].some(isBoundary)) unmark(el, hadClass);
     }
     for (const wrapper of wrappers) {
-      if (!wrapper.isConnected || [...wrapper.childNodes].some(node =>
+      if (!wrapper.isConnected || rootFor(wrapper) || [...wrapper.childNodes].some(node =>
         !(blankLineWrappers.has(wrapper) && node.nodeType === 1 && node.tagName === 'BR') && isBoundary(node))) {
         wrapper.replaceWith(...wrapper.childNodes);
         wrappers.delete(wrapper);
@@ -184,7 +190,7 @@
     }
     for (const container of containers) {
       if (container.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-          container.closest(EXCLUDED) || excludedHeader(container) ||
+          container.closest(EXCLUDED) || rootFor(container) || excludedHeader(container) ||
           container.closest(SELECTOR) || container.closest(mathSelector)) continue;
       const owner = container.closest(semanticSelector);
       // A custom paragraph wrapping semantic blocks still owns its bare prose.

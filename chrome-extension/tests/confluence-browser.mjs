@@ -17,12 +17,7 @@ export async function checkConfluence(call) {
       onMessage:{addListener(){}},onDisconnect:{addListener(){}},
       postMessage:message=>editorMessages.push(message),disconnect(){}};}}};
     console.error=(...args)=>editorErrors.push(args.map(arg=>arg?.message ?? String(arg)).join(' '));`;
-  const loaded=await call('Runtime.evaluate',{expression:setup+scripts.join('\n')+`;
-    // Exercise the real DOM policy with a supplied Confluence location; the
-    // fixture stays offline. Host/path restrictions have separate unit tests.
-    const realEditorRootFor=ReedahEditorNarration.rootFor;
-    ReedahEditorNarration.rootFor=el=>realEditorRootFor(el,{hostname:'test.atlassian.net',pathname:'/wiki/spaces/TEST/pages/1/Live'});
-  `+content});
+  const loaded=await call('Runtime.evaluate',{expression:setup+scripts.join('\n')+'\n'+content});
   assert.ok(!loaded.exceptionDetails,JSON.stringify(loaded.exceptionDetails));
   const result=await call('Runtime.evaluate',{expression:`(async () => {
     const api=editorTest, root=document.querySelector('#ak-editor-textarea');
@@ -148,4 +143,54 @@ export async function checkConfluence(call) {
   assert.deepEqual(data.starts[0].sentenceRanges,[{start:0,end:data.starts[0].text.length}]);
   assert.equal(data.errors.length,2,JSON.stringify(data.errors));
   console.log('PASS: Confluence live editor detection, exact narration, non-mutating highlights/caret, cursor filtering, edits, prefetch invalidation, node replacement, light/dark themes and cleanup.');
+
+  const writable=await call('Runtime.evaluate',{expression:`(async () => {
+    document.body.innerHTML=\`
+      <main id="document" contenteditable role="document">
+        <div id="title" contenteditable="plaintext-only" role="heading">A writable heading</div>
+        <div><div id="line">A paragraph with <b contenteditable>bold</b> text.</div></div>
+        <table><tr><td id="cell">A cell with text.</td></tr></table>
+        <ol><li><div id="item">A numbered line.</div></li></ol>
+        <div role="toolbar"><div>Toolbar label.</div></div>
+        <div contenteditable role="textbox"><p>A nested composer.</p></div>
+      </main>
+      <div id="separate" contenteditable="plaintext-only">A separately editable paragraph.</div>
+      <p id="mixed">Read-only text. <span id="inline" contenteditable>Editable inline text.</span></p>
+      <div role="searchbox" contenteditable>Search query</div>
+      <form><div contenteditable><p>A form composer.</p></div></form>\`;
+    const api=editorTest, root=document.querySelector('#document');
+    const line=document.querySelector('#line'), original=root.innerHTML;
+    const caret=document.createRange();caret.setStart(line.firstChild,2);caret.collapse(true);
+    const selection=getSelection();selection.removeAllRanges();selection.addRange(caret);
+    const textNode=selection.anchorNode;
+    api.enable();
+    const ids=api.getCandidates().map(el=>el.id);
+    const overlay=api.state.overlays.get(line);
+    const keepsFocus=!overlay.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
+    const before=editorMessages.length;
+    overlay.click();
+    api.updateHighlightForIndex(api.state.playbackId,0,0);
+    const rangeText=[...api.state.editorHighlight.sentenceHighlight].map(range=>range.toString()).join('');
+    const request=editorMessages.slice(before).find(message=>message.type==='start')?.text;
+    const numbered=api.buildNarrationPayload(document.querySelector('#item')).text;
+    const mixed=api.getFullText(document.querySelector('#mixed')).trim();
+    const intact=root.innerHTML===original && selection.anchorNode===textNode && selection.anchorOffset===2;
+    api.disable();
+    document.body.innerHTML='<div id="body-line">A paragraph in a writable body.</div>';
+    document.body.contentEditable='true';
+    const bodyMarkup=document.body.innerHTML;
+    api.enable();
+    const bodyEditor={ids:api.getCandidates().map(el=>el.id),unchanged:document.body.innerHTML===bodyMarkup};
+    api.disable();
+    document.body.removeAttribute('contenteditable');
+    return {ids,keepsFocus,rangeText,request,numbered,mixed,intact,bodyEditor};
+  })()`,awaitPromise:true,returnByValue:true});
+  assert.ok(!writable.exceptionDetails,JSON.stringify(writable.exceptionDetails));
+  assert.deepEqual(writable.result.value,{
+    ids:['title','line','cell','item','separate','mixed','inline'],
+    keepsFocus:true,rangeText:'A paragraph with bold text.',request:'A paragraph with bold text.',
+    numbered:'One. A numbered line.',mixed:'Read-only text.',intact:true,
+    bodyEditor:{ids:['body-line'],unchanged:true},
+  });
+  console.log('PASS: Writable documents on any site, including DIV paragraphs, headings, lists, cells, inline editors, and writable bodies.');
 }

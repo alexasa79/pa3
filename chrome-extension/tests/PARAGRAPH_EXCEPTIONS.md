@@ -25,7 +25,7 @@ The old quotation regression's expected merged text has been replaced. Existing 
 
 | Rule | Observed behavior / purpose | Risk of removing it |
 | --- | --- | --- |
-| Forms, inputs and ordinary contenteditable | Prose inside a form or ordinary editor is excluded. Supported Confluence and Office contexts have explicit exceptions. | Reading or modifying composition fields, placeholders, collaborator UI and controls. Editor changes need non-mutating range handling. |
+| Forms, inputs and HTML editors | Writable document blocks use range highlighting. Ordinary form inputs and recognized editor controls are excluded. | Reading composition fields, placeholders, collaborator UI and controls. |
 | Navigation, toolbars, menus, aside, footer | Candidate elements in these areas are excluded. The audit confirms prose in ASIDE is omitted. | Reading repetitive UI text. Some sites also put useful prose in these containers. |
 | Site headers | HEADER inside MAIN is still excluded unless inside a recognized article container. | Removing the rule exposes site chrome, but the current rule can omit legitimate introductions. |
 | Disclosure summaries | Bare SUMMARY text is not a generic prose candidate, even when open. | Summary often acts as an interactive label. Visible disclosure titles may nevertheless be useful. |

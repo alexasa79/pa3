@@ -1,26 +1,38 @@
 (() => {
-  const ROOT = '#AkMainContent #ak-editor-textarea.ProseMirror';
-  const UI = '.ProseMirror-widget, .telepointer, .pm-placeholder, .pm-placeholder__text, .ak-editor-expand__title-container, .ak-editor-expand__content--collapsed, .pm-breakout-resize-handle-container, .cm-editor, button, [role="button"], input, textarea, select';
+  const EDITABLE_SELECTOR = '[contenteditable="true" i], [contenteditable=""], [contenteditable="plaintext-only" i]';
+  const BLOCK_SELECTOR = 'div, section, article, td, th, [role="heading"]';
+  const UI = '.ProseMirror-widget, .telepointer, .pm-placeholder, .pm-placeholder__text, .ak-editor-expand__title-container, .ak-editor-expand__content--collapsed, .pm-breakout-resize-handle-container, .cm-editor, .monaco-editor, .ace_editor, button, input, textarea, select, script, style, template, [role="button"], [role="combobox"], [role="searchbox"], [role="toolbar"], [role="menu"], [role="textbox"][aria-multiline="false"]';
 
-  function isConfluenceLocation(location) {
-    return !!location && /^[^.]+\.atlassian\.net$/i.test(location.hostname || '') &&
-      /^\/wiki\/spaces\/[^/]+\/pages\/[^/]+(?:\/|$)/.test(location.pathname || '');
+  function rootFor(el) {
+    let root = el?.closest?.(EDITABLE_SELECTOR) ?? null;
+    for (let parent = root?.parentElement?.closest(EDITABLE_SELECTOR); parent;
+      parent = parent.parentElement?.closest(EDITABLE_SELECTOR)) {
+      root = parent;
+    }
+    const doc = el?.ownerDocument;
+    if (doc?.designMode === 'on' && el.closest?.('body')) return doc.body;
+    return root;
   }
 
-  function rootFor(el, location = el?.ownerDocument?.location) {
-    if (!el?.closest || !isConfluenceLocation(location)) return null;
-    return el.closest(ROOT);
+  function isLeafBlock(el, root, semanticSelector) {
+    const win = el.ownerDocument.defaultView;
+    const hasBlockLayout = node => !['inline', 'contents'].includes(win.getComputedStyle(node).display);
+    if (el !== root && !el.matches('[role="heading"]') &&
+        win.getComputedStyle(el).display === 'inline') return false;
+    return ![...el.querySelectorAll(`${semanticSelector}, ${BLOCK_SELECTOR}`)].some(child =>
+      (child.matches(semanticSelector) || hasBlockLayout(child)) && !isExcluded(child, root));
   }
 
   function isExcluded(el, root) {
     if (!root || !root.contains(el)) return false;
     if (el.closest(UI)) return true;
+    if (root.matches('[role="textbox"]') &&
+        /\b(?:comment|reply|search)\b/i.test(root.getAttribute('aria-label') || '')) return true;
     // Nested text inputs belong to their own editor, even when embedded in the
     // page. contenteditable=false can also mark real inline cards or formulas.
     for (let node = el; node; node = node.parentElement) {
-      const editable = node.getAttribute('contenteditable');
-      if (node !== root && editable != null && editable.toLowerCase() !== 'false') return true;
-      if (node.hidden || node.getAttribute('aria-hidden') === 'true') return true;
+      if (node !== root && node.matches('[role="textbox"]')) return true;
+      if (node.hidden || node.inert || node.getAttribute('aria-hidden') === 'true') return true;
       const style = node.ownerDocument.defaultView.getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return true;
       if (node === root) break;
@@ -121,13 +133,13 @@
     }
 
     clear() {
-      // Do not disturb highlights belonging to Confluence or another extension.
+      // Keep highlights owned by the page or other extensions.
       if (this.registry.get(this.sentenceName) === this.sentenceHighlight) this.registry.delete(this.sentenceName);
       if (this.registry.get(this.focusName) === this.focusHighlight) this.registry.delete(this.focusName);
     }
   }
 
-  const api = {isConfluenceLocation, rootFor, isExcluded, textRuns, focusWords, supportsHighlights, RangeHighlight};
+  const api = {EDITABLE_SELECTOR, BLOCK_SELECTOR, rootFor, isLeafBlock, isExcluded, textRuns, focusWords, supportsHighlights, RangeHighlight};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof globalThis !== 'undefined') globalThis.ReedahEditorNarration = api;
 })();

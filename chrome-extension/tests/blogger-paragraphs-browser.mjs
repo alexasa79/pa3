@@ -19,8 +19,9 @@ export async function checkBloggerParagraphs(call) {
     const api=bloggerTest, root=document.querySelector('#article');
     const original=root.innerHTML, height=root.getBoundingClientRect().height;
     const link=document.querySelector('#original-link');
+    const writable=document.querySelector('[contenteditable]'), writableMarkup=writable.innerHTML;
     api.enable();
-    const candidates=api.getCandidates().filter(el=>root.contains(el));
+    const candidates=api.getCandidates();
     const texts=candidates.map(el=>api.getFullText(el).replace(/\\s+/g,' ').trim());
     const overlays=candidates.every(el=>api.state.overlays.has(el));
     const order=candidates.every((el,i)=>api.getNextCandidate(el)===(candidates[i+1] ?? null)
@@ -40,7 +41,7 @@ export async function checkBloggerParagraphs(call) {
     api.state.overlays.get(candidates[0]).click();
     const starts=requests.filter(message=>message.type==='start');
     api.disable();
-    const restored=root.innerHTML===original && document.querySelector('#original-link')===link;
+    const restored=root.innerHTML===original && document.querySelector('#original-link')===link && writable.innerHTML===writableMarkup;
     api.enable();
     const reenabled=api.getCandidates().map(el=>api.getFullText(el).replace(/\\s+/g,' ').trim());
     api.disable();
@@ -50,7 +51,8 @@ export async function checkBloggerParagraphs(call) {
   const data = result.result.value;
   const expected = ['Opening paragraph with an inline link.', 'Second paragraph in the same container.',
     'Figure one: the chart caption.', 'Third paragraph in a generic container.', 'Figure two: another caption.',
-    'Text after the nested table.', 'Existing semantic paragraph stays independent.', 'Text after a semantic paragraph.'];
+    'Text after the nested table.', 'Existing semantic paragraph stays independent.', 'Text after a semantic paragraph.',
+    'Editable content stays intact.'];
   assert.deepEqual(data.texts, expected);
   assert.deepEqual(data.reenabled, expected);
   for (const key of ['overlays', 'order', 'stableHeight', 'stableCandidates', 'highlights', 'restored']) assert.equal(data[key], true, key);

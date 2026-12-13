@@ -25,7 +25,10 @@
   const DEFAULT_OL_START = 1;
   const CUSTOM_PARAGRAPH_SELECTOR = "div.mdx-p, [role='paragraph'], .reedah-prose-paragraph";
   const TEXT_CANDIDATE_SELECTOR = `p, li, blockquote, h1, h2, h3, h4, h5, h6, figcaption, dt, dd, ${CUSTOM_PARAGRAPH_SELECTOR}`;
-  const CANDIDATE_SELECTOR = `${TEXT_CANDIDATE_SELECTOR}, ${mathNarration.ROOT_SELECTOR}`;
+  const EDITABLE = `:is(${editorNarration.EDITABLE_SELECTOR})`;
+  const EDITOR_BLOCKS = `:is(${editorNarration.BLOCK_SELECTOR})`;
+  const CANDIDATE_SELECTOR = `${TEXT_CANDIDATE_SELECTOR}, ${mathNarration.ROOT_SELECTOR}, ${EDITABLE}, ${EDITABLE} ${EDITOR_BLOCKS}`;
+  const candidateSelector = () => document.designMode === "on" ? `${CANDIDATE_SELECTOR}, body, ${EDITOR_BLOCKS}` : CANDIDATE_SELECTOR;
   const HOVER_BOX_PADDING = 32;
   const LIST_OVERLAY_MAX_GAP = 32;
   const HIDDEN_TEXT_SELECTOR =
@@ -305,7 +308,7 @@
       characterData: true,
       attributes: true,
       attributeOldValue: true,
-      attributeFilter: ["contenteditable", "hidden", "inert", "aria-hidden", "aria-expanded", "class", "style", "open", "role"]
+      attributeFilter: ["contenteditable", "hidden", "inert", "aria-hidden", "aria-expanded", "aria-label", "aria-multiline", "class", "style", "open", "role"]
     });
 
     window.addEventListener("scroll", schedulePositionUpdate, { passive: true });
@@ -357,10 +360,15 @@
     if (!state.enabled) return;
 
     validateEditorSessions();
+    const mount = controlsMount();
+    for (const overlay of state.overlays.values()) {
+      if (overlay.parentElement !== mount) mount.appendChild(overlay);
+    }
+    if (state.controls && state.controls.el.parentElement !== mount) mount.appendChild(state.controls.el);
     window.ReedahProseParagraphs.prepare(document, TEXT_CANDIDATE_SELECTOR, CUSTOM_PARAGRAPH_SELECTOR,
       `${mathNarration.ROOT_SELECTOR}, ${mathNarration.METADATA_SELECTOR}`);
 
-    const candidates = document.querySelectorAll(CANDIDATE_SELECTOR);
+    const candidates = document.querySelectorAll(candidateSelector());
     for (const el of candidates) {
       if (isCandidate(el)) {
         ensureOverlay(el);
@@ -379,26 +387,23 @@
   function isCandidate(el) {
     if (!el || !el.isConnected) return false;
     const isMath = el.matches(mathNarration.ROOT_SELECTOR);
+    const editorRoot = editorNarration.rootFor(el);
     if (window.ReedahProseParagraphs.isStructuralListItem(el) ||
         window.ReedahProseParagraphs.isStructuralParagraph(el, mathNarration.ROOT_SELECTOR) ||
         window.ReedahProseParagraphs.isStructuralQuote(el, TEXT_CANDIDATE_SELECTOR,
-          `${mathNarration.ROOT_SELECTOR}, ${mathNarration.METADATA_SELECTOR}`)) return false;
+          `${mathNarration.ROOT_SELECTOR}, ${mathNarration.METADATA_SELECTOR}`, editorRoot)) return false;
 
-    const exclusions = IN_EDITOR_FRAME
-      ? "nav, footer, aside, button, input, textarea, select, option, pre, code, script, style, .reedah-overlay, .reedah-controls"
-      : "nav, footer, aside, form, button, input, textarea, select, option, pre, code, script, style, .reedah-overlay, .reedah-controls";
-    if (el.closest(exclusions)) {
-      return false;
-    }
+    if (el.closest("nav, footer, aside, button, input, textarea, select, option, pre, code, script, style, .reedah-overlay, .reedah-controls")) return false;
+    if (el.closest("form") && !IN_EDITOR_FRAME && !editorRoot?.closest('[role="document"]')) return false;
     if (el.closest('[role="navigation"], [role="button"], [role="menu"], [role="menubar"], [role="tablist"], [role="toolbar"]') ||
         window.ReedahProseParagraphs.excludedHeader(el)) return false;
     // Legacy MathJax deliberately marks its visible frame aria-hidden.
     if (isMath ? (!mathNarration.isVisibleRoot(el) || el.closest('[inert], details:not([open])')) :
         window.ReedahProseParagraphs.isHidden(el)) return false;
     if (el.closest(mathNarration.METADATA_SELECTOR)) return false;
-    const editorRoot = editorNarration.rootFor(el);
     if (editorRoot && editorNarration.isExcluded(el, editorRoot)) return false;
-    if (!IN_EDITOR_FRAME && !editorRoot && el.closest('[contenteditable]:not([contenteditable="false" i])')) return false;
+    if (!isMath && !el.matches(TEXT_CANDIDATE_SELECTOR) &&
+        (!editorRoot || !editorNarration.isLeafBlock(el, editorRoot, TEXT_CANDIDATE_SELECTOR))) return false;
 
     // MDX renderers and accessible custom components can use divs for paragraphs.
     // If such a wrapper contains semantic blocks, narrate those children instead.
@@ -406,15 +411,15 @@
     if (el.matches('p') && el.querySelector(window.ReedahProseParagraphs.SELECTOR)) return false;
     if (isMath) {
       if (el.parentElement?.closest(mathNarration.ROOT_SELECTOR)) return false;
-      const paragraph = el.parentElement?.closest(TEXT_CANDIDATE_SELECTOR);
+      const paragraph = el.parentElement?.closest(candidateSelector());
       if (paragraph && isCandidate(paragraph)) return false;
     }
-    if (isLinkOnly(el) && !(el.closest(window.ReedahProseParagraphs.ROOT_SELECTOR) &&
+    if (!editorRoot && isLinkOnly(el) && !(el.closest(window.ReedahProseParagraphs.ROOT_SELECTOR) &&
         window.ReedahProseParagraphs.isLinkedProse(getFullText(el)))) return false;
 
     const text = getFullText(el).trim();
     const readable = isHeading(el) ? text.length >= MIN_HEADING_LENGTH :
-      window.ReedahProseParagraphs.hasReadableText(text, el.matches('p, dt, dd, figcaption, [role="paragraph"]'));
+      window.ReedahProseParagraphs.hasReadableText(text, !!editorRoot || el.matches('p, dt, dd, figcaption, [role="paragraph"]'));
     // SVG/CHTML formulas can have no text nodes at all. Their speech lives in
     // MathML or attributes, and is validated when narration starts.
     if (!readable && !isMath && !el.querySelector(mathNarration.ROOT_SELECTOR)) return false;
@@ -469,9 +474,7 @@
   }
 
   function isHeading(el) {
-    if (!el || !el.tagName) return false;
-    const tag = el.tagName.toUpperCase();
-    return tag === "H1" || tag === "H2" || tag === "H3" || tag === "H4" || tag === "H5" || tag === "H6";
+    return /^H[1-6]$/i.test(el?.tagName || "") || el?.getAttribute?.("role") === "heading";
   }
 
   function isListItem(el) {
@@ -570,7 +573,7 @@
     if (!isListItem(el)) {
       const item = el.closest('li');
       if (!item || !window.ReedahProseParagraphs.isStructuralListItem(item)) return "";
-      const first = [...item.querySelectorAll(CANDIDATE_SELECTOR)].find(candidate =>
+      const first = [...item.querySelectorAll(candidateSelector())].find(candidate =>
         candidate.closest('li') === item && isCandidate(candidate));
       if (first !== el) return "";
       el = item;
@@ -1015,6 +1018,7 @@
           continue;
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.matches(mathNarration.METADATA_SELECTOR)) continue;
+        if (!editorRoot && node !== el && node.matches(EDITABLE)) continue;
         if (editorRoot && editorNarration.isExcluded(node,editorRoot)) continue;
         // Omit short superscript references before building narration/highlight
         // offsets. Longer superscript prose remains part of the paragraph.
@@ -1217,14 +1221,16 @@
     const icon = createOverlayIcon();
     overlay.appendChild(icon);
     overlay.setAttribute("aria-label", "Narrate paragraph");
-    if (editorNarration.rootFor(el)) overlay.addEventListener("mousedown", event => event.preventDefault());
+    overlay.addEventListener("mousedown", event => {
+      if (editorNarration.rootFor(el)) event.preventDefault();
+    });
     overlay.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
       handleOverlayClick(el);
     });
 
-    document.body.appendChild(overlay);
+    controlsMount().appendChild(overlay);
     state.overlays.set(el, overlay);
   }
 
@@ -1605,8 +1611,10 @@
   }
 
   function editorSessionIsCurrent(session) {
-    if (!session?.editorRoot) return true;
-    if (!session.el?.isConnected || editorNarration.rootFor(session.el) !== session.editorRoot || !isCandidate(session.el)) return false;
+    if (!session) return true;
+    const root = editorNarration.rootFor(session.el);
+    if (!root && !session.editorRoot) return true;
+    if (root !== session.editorRoot || !session.el?.isConnected || !isCandidate(session.el)) return false;
     const payload = buildNarrationPayload(session.el);
     return payload?.text === session.sourceText && payload.highlightTextOffset === session.highlightTextOffset;
   }
@@ -1621,7 +1629,7 @@
       console.info("PA3 extension: Prefetched document text changed; discarded stale audio.");
       clearPrefetch();
     }
-    // ProseMirror can replace text nodes without changing their text. Rebuild
+    // Editors can replace text nodes without changing their text. Rebuild
     // ranges against the current nodes, retaining playback's focus position.
     if (refreshHighlight && state.editorHighlight && state.activeSession?.editorRoot) {
       const progress = state.editorHighlightProgress;
@@ -2235,7 +2243,8 @@
       if (overlay && overlay.__reedahTarget) {
         candidate = overlay.__reedahTarget;
       } else if (element.closest) {
-        candidate = element.closest(CANDIDATE_SELECTOR);
+        for (candidate = element.closest(candidateSelector()); candidate && !state.overlays.has(candidate);
+          candidate = candidate.parentElement?.closest(candidateSelector())) {}
       }
     }
 
@@ -2303,7 +2312,7 @@
   }
 
   function getCandidates() {
-    return Array.from(document.querySelectorAll(CANDIDATE_SELECTOR)).filter(isCandidate);
+    return Array.from(document.querySelectorAll(candidateSelector())).filter(isCandidate);
   }
 
   function togglePause() {
@@ -2380,12 +2389,16 @@
     return !!el && !isHeading(el);
   }
 
+  function controlsMount() {
+    return editorNarration.rootFor(document.body) ? document.documentElement : document.body;
+  }
+
   function ensureControls() {
     if (window.top !== window) return;
     if (state.controls && state.controls.el) return;
     const controls = createControls();
     state.controls = controls;
-    document.body.appendChild(controls.el);
+    controlsMount().appendChild(controls.el);
     updateControls();
   }
 
@@ -2487,6 +2500,9 @@
     panel.appendChild(speedRow);
     panel.appendChild(meta);
 
+    panel.addEventListener("mousedown", (event) => {
+      if (state.activeSession?.editorRoot) event.preventDefault();
+    });
     panel.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;

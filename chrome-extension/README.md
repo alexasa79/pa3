@@ -46,7 +46,7 @@ Sentence navigation seeks within the full source stream, which stays intact even
 
 The extension recognizes semantic paragraphs, headings, lists, quotations, figure captions, and definitions. On ordinary web pages, quotations containing separate paragraphs or blocks yield to those children, preserving their order and any surrounding prose; bare inline quotations remain a single target. Inside article/main landmarks, article-body metadata, `.entry-content`, `.post-body`, and `.prose` containers, it also detects bare text, generic divs, block-styled spans, light-DOM custom elements, and prose in table cells. This includes older Blogger posts. Line breaks and nested blocks separate bare text runs; text before and after existing paragraphs remains readable. Posts stored in a single paragraph with pairs of line breaks, including LinkedIn’s `p > span` format, get a control for each blank-line-separated paragraph; single line breaks stay inside their paragraph. Whole-sentence links and short multilingual paragraphs are supported, as are `display: contents`, columns, and vertical text. Reading order follows the DOM, including in CSS layouts that visually reorder elements.
 
-Complete prose blocks receive a temporary marker class; mixed containers receive inline wrappers around their bare text runs. Disabling the extension removes both. Inline links retain their original elements. Visibility/class changes, opening disclosures, and inserted or replaced content trigger rescans. Navigation, controls, editors, hidden/inert content, and closed disclosures are excluded. Article headers remain readable; site headers remain excluded. Line breaks within semantic paragraphs supply spoken spaces, and hidden inline duplicates are omitted.
+Complete read-only prose blocks receive a temporary marker class, and mixed containers receive inline wrappers around their bare text runs. Disabling the extension removes both. Inline links retain their original elements. Visibility/class changes, opening disclosures, and inserted or replaced content trigger rescans. Navigation, controls, hidden/inert content, and closed disclosures are excluded. Article headers remain readable. Line breaks within semantic paragraphs supply spoken spaces, and hidden inline duplicates are omitted.
 
 Known boundaries: arbitrary div-only pages without content landmarks, shadow-root content, canvas/image text, and CSS-generated text are not extracted. Virtualized pages expose only currently mounted content. Supporting shadow roots requires coordinated discovery, observers, highlighting, and navigation; image/canvas text requires a separate extraction source. These are not covered by the prose-container rules.
 
@@ -54,11 +54,11 @@ List items used as accordion or card containers give their paragraphs separate c
 
 The extension also runs in ordinary same-origin and cross-origin iframes and eligible inherited-origin frames. Enable/disable is shared across the tab, and starting narration in one frame stops narration in the others. One playback toolbar belongs to the top-level page; its buttons control whichever document is narrating. Embedded frames retain paragraph hover buttons but never create their own playback toolbar. Paragraph navigation stays within the current document. Chrome restrictions and extension site-access settings still apply.
 
-## Confluence live documents
+## Writable documents
 
-The extension supports the main live document editor on Confluence Cloud page URLs. Paragraphs, headings, lists, quotations, and table-cell paragraphs receive narration controls. Comment composers, nested inputs, code editors, collaborator cursors, placeholders, and collapsed content are excluded.
+The extension detects HTML editing surfaces across sites. Paragraphs, headings, lists, quotations, table cells, and plain-text blocks inside editable surfaces can receive narration controls. Form inputs, identified comment composers, nested text boxes, code editors, collaborator cursors, placeholders, and collapsed content are excluded.
 
-In this editor, paragraph and phrase tinting uses CSS Custom Highlights on existing text ranges. It does not split text nodes, insert highlight spans into the document, or change the editing selection. If the active paragraph changes or disappears, narration stops; press Play to read the updated text. Changes to a prefetched paragraph discard its old audio. Collaborator cursor movements and replacement of DOM nodes with identical text do not interrupt playback. Ordinary web pages keep their existing highlighting.
+Writable documents use CSS Custom Highlights on existing text ranges to preserve the editor's markup and selection. If the active paragraph changes or disappears, narration stops. Press Play to read the updated text. Changes to a prefetched paragraph discard its old audio. Collaborator cursor movements and replacement of DOM nodes with identical text let playback continue.
 
 ## Mathematical text
 
@@ -93,7 +93,7 @@ The paragraph-style browser matrix adds 30 layout/content cases, including negat
 
 These are deterministic speech-text and browser fixtures, not a complete MathML conformance suite or tests of every live renderer release. They verify what is sent to Qwen; they cannot guarantee the model's spoken pronunciation. The opt-in integration target checks real audio generation and streaming separately.
 
-Confluence regressions use a synthetic editor fixture with the observed page structure. They verify reading order and request text, exclusion of editor controls and cursors, unchanged DOM nodes and caret during highlighting, phrase progress, light/dark themes, document updates/removal, stale prefetch cancellation, and cleanup. Unit tests cover site scoping, Unicode cursor-marker removal with original DOM offsets, and phrase boundaries.
+Writable-document regressions cover a Confluence-shaped editor, generic editable blocks, inline editors, and a writable document body. They verify reading order, request text, editor-control exclusions, DOM and caret preservation, updates and removal, stale prefetch cancellation, and cleanup. Unit tests cover editable roots, Unicode cursor-marker removal with original DOM offsets, and phrase boundaries.
 
 See the [bridge documentation](native/README.md) for streaming behavior and the [PA3 narration API](../README.md#local-narration) for HTTP endpoints and limits. PA3 targets macOS 14 and later; automated tests do not replace testing on an actual older Mac or a physical sleep/wake cycle.
 
