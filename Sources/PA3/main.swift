@@ -60,6 +60,13 @@ if CommandLine.arguments.contains("--screen-text-test") {
     testApp.run()
 }
 
+if CommandLine.arguments.contains("--chromium-selection-live-test") {
+    let testApp = NSApplication.shared
+    testApp.setActivationPolicy(.accessory)
+    Task { @MainActor in exit(await runChromiumSelectionLiveTest()) }
+    testApp.run()
+}
+
 if CommandLine.arguments.contains("--screen-highlight-live-check") {
     let testApp = NSApplication.shared
     testApp.setActivationPolicy(.regular)

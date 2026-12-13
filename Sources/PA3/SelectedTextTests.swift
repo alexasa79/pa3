@@ -23,6 +23,28 @@ func runSelectedTextTests() -> [String] {
         }
     }
     do {
+        var requests: [String] = [], waits: [TimeInterval] = []
+        let focus = SelectedText.focusedElement(bundleID: "com.openai.codex", query: { name -> String? in
+            requests.append(name)
+            if name == kAXRoleAttribute { return "AXApplication" }
+            return requests.count >= 3 ? "AXWebArea" : nil
+        }, wait: { waits.append($0) })
+        check(focus == "AXWebArea" && waits.count == 1 &&
+              requests == [kAXRoleAttribute, kAXFocusedUIElementAttribute, kAXFocusedUIElementAttribute],
+              "Codex activates the web tree before reading asynchronously published focus")
+        waits = []
+        let ready = SelectedText.focusedElement(bundleID: "com.openai.codex", query: { $0 }, wait: { waits.append($0) })
+        check(ready == kAXFocusedUIElementAttribute && waits.isEmpty, "ready Codex focus needs no wait")
+        let missing = SelectedText.focusedElement(bundleID: "com.openai.codex", query: { _ -> String? in nil },
+                                                  wait: { waits.append($0) })
+        check(missing == nil && waits.reduce(0, +) < 0.3, "missing Codex focus leaves time for the window fallback")
+        requests = []
+        _ = SelectedText.focusedElement(bundleID: "com.microsoft.Outlook", query: { name -> String? in
+            requests.append(name)
+            return nil
+        }, wait: { _ in check(false, "native apps should not wait for web focus") })
+        check(requests == [kAXFocusedUIElementAttribute], "native apps keep immediate window fallback")
+
         // Outlook can expose no focused element, requiring a window scan through
         // many unrelated controls before the message's selection is reached.
         var outlook = [0: Node(children: Array(1...600))]

@@ -1,5 +1,5 @@
 import ApplicationServices
-import Foundation
+import AppKit
 
 struct SelectedTextResult: Sendable {
     var text: String?
@@ -69,10 +69,27 @@ enum SelectedText {
         return nil
     }
 
+    // Chromium starts publishing its web accessibility tree when queried for
+    // the application's role. The focused web area can arrive asynchronously.
+    static func focusedElement<Element>(bundleID: String?, query: (String) throws -> Element?,
+                                        wait: (TimeInterval) -> Void) rethrows -> Element? {
+        guard bundleID == "com.openai.codex" || bundleID == "com.google.Chrome" else {
+            return try query(kAXFocusedUIElementAttribute)
+        }
+        _ = try query(kAXRoleAttribute)
+        if let focused = try query(kAXFocusedUIElementAttribute) { return focused }
+        for delay in [0.015, 0.035, 0.075, 0.15] {
+            wait(delay)
+            if let focused = try query(kAXFocusedUIElementAttribute) { return focused }
+        }
+        return nil
+    }
+
     static func read(pid: pid_t) -> SelectedTextResult {
         guard AXIsProcessTrusted() else {
             return SelectedTextResult(message: "Allow PA3 in System Settings → Privacy & Security → Accessibility.")
         }
+        let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
         let deadline = Date().addingTimeInterval(1)
@@ -104,7 +121,9 @@ enum SelectedText {
             })
         }
         do {
-            let focused = element(try attribute(app, kAXFocusedUIElementAttribute))
+            let focused = element(try focusedElement(bundleID: bundleID, query: { try attribute(app, $0) },
+                                                     wait: Thread.sleep(forTimeInterval:)))
+            if focused == nil { Logger.debug("Selection has no focused element, using window pid=\(pid)") }
             // Keep a focused editor/document isolated from other controls with
             // retained selections. Static text can be just one selected paragraph,
             // so walk up to its document or window before collecting the selection.
@@ -120,6 +139,7 @@ enum SelectedText {
                     return SelectedTextResult(message: "Secure text fields cannot be narrated.")
                 }
                 let role = try attribute(current, kAXRoleAttribute) as? String
+                if ancestors.count == 1 { Logger.debug("Selection focus pid=\(pid) role=\(role ?? "unknown")") }
                 if [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXWebArea", kAXWindowRole].contains(role ?? "") {
                     root = current
                     break
