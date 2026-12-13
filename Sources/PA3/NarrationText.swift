@@ -109,6 +109,8 @@ enum NarrationText {
         return String(decoding: units, as: UTF16.self)
     }
 
+    static let listMarker = try! NSRegularExpression(pattern: #"^[ \t]*(?:(\d+)[.)]|[-*+•◦▪‣●○■□⁃–—])(?:[ \t]+|$)"#)
+
     private struct Block {
         var range: NSRange
         let isList: Bool
@@ -140,7 +142,6 @@ enum NarrationText {
         let keys = aliases.keys.sorted { $0.count == $1.count ? $0 < $1 : $0.count > $1.count }
         let aliasRegex = keys.isEmpty ? nil : try NSRegularExpression(pattern:
             "(?<![\\p{L}\\p{N}_])(?:" + keys.map { "(" + NSRegularExpression.escapedPattern(for: $0) + ")" }.joined(separator: "|") + ")(?![\\p{L}\\p{N}_])", options: .caseInsensitive)
-        let marker = try NSRegularExpression(pattern: #"^[ \t]*(?:(\d+)[.)]|[-*+•◦▪‣●○■□⁃–—])(?:[ \t]+|$)"#)
         let newlines = try NSRegularExpression(pattern: #"[\r\n\x{2028}\x{2029}]+[ \t]*"#)
         let rangeOperator = try NSRegularExpression(pattern: #"(?<=[\p{L}\p{N}_)\]}])[ \t]*\.\.[ \t]*(?=[+\-−]?[\p{L}\p{N}_(\[{])"#)
         let pathToken = try NarrationPath.tokenRegex()
@@ -163,7 +164,7 @@ enum NarrationText {
                 blankBefore = true
                 continue
             }
-            let match = marker.firstMatch(in: line, range: NSRange(location: 0, length: range.length))
+            let match = listMarker.firstMatch(in: line, range: NSRange(location: 0, length: range.length))
             let isList = match != nil
             let indented = line.first?.isWhitespace == true
             // Indented lines and unfinished sentences continue the item. An unindented
@@ -200,7 +201,7 @@ enum NarrationText {
             }
             try mapped.replace(newlines) { _, _ in " " }
             if block.isList {
-                try mapped.replace(marker) { match, value in
+                try mapped.replace(listMarker) { match, value in
                     match.range(at: 1).location != NSNotFound ? value.substring(with: match.range(at: 1)) + ", " : ""
                 }
             }

@@ -200,6 +200,49 @@ private func runScreenTextLayoutTests() -> [String] {
     }
     let indented = ScreenText.layout([line("A paragraph ends here.", 0.9), line("Another paragraph begins.", 0.85, x: 0.09)], knownWord: { _ in false })
     if !indented.text.contains("\n\n") { failures.append("Indented paragraph must keep its pause") }
+    // Vision includes the marker in the first line's box. The next line starts
+    // under the first word, whose estimated left edge can vary between items.
+    func item(_ text: String, _ y: Double, bodyX: Double, width: Double = 0.9, height: Double = 0.04) -> ScreenTextLine {
+        var row = line(text, y, width: width, height: height)
+        row.spans = text.split(separator: " ").enumerated().map { index, token in
+            let x = index == 0 ? row.box.minX : bodyX + Double(index - 1) * 0.08
+            return ScreenTextSpan(range: NSRange(token.startIndex..<token.endIndex, in: text),
+                                  box: CGRect(x: x, y: y, width: 0.04, height: row.box.height))
+        }
+        return row
+    }
+    let first = item("1. Replay the orders. Join", 0.90, bodyX: 0.09)
+    let second = item("2. Compare against two", 0.80, bodyX: 0.07)
+    let wrappedList = ScreenText.layout([
+        first, line("Tradeah's order intents.", 0.85, x: 0.09),
+        second, line("variants.", 0.75, x: 0.09)
+    ], knownWord: { _ in false })
+    do {
+        let recognized = "1. Replay the orders. Join Tradeah's order intents.\n2. Compare against two variants."
+        let mapped = try ScreenOCRMapping.document(recognized: recognized, visual: wrappedList)
+        let plan = try NarrationText.plan(NarrationInput(text: mapped.text))
+        if plan.map(\.text) != ["1, Replay the orders.", "Join Tradeah's order intents.", "2, Compare against two variants."] ||
+            plan.map(\.pauseAfter) != [0.20, 0.40, 0.20] {
+            failures.append("Hanging indents must preserve wrapped sentences and list pauses: \(plan.map(\.text))")
+        }
+        if let join = plan.first(where: { $0.text.hasPrefix("Join") }) {
+            let rows = Set(mapped.spans.filter { NSIntersectionRange($0.range, join.sourceRange).length > 0 }.map(\.box.minY))
+            if rows != [0.90, 0.85] { failures.append("A wrapped sentence must keep both highlight rows") }
+        }
+    } catch { failures.append("Wrapped list narration failed: \(error)") }
+    for next in [line("After a gap.", 0.78, x: 0.09), line("Further indented.", 0.85, x: 0.16),
+                 line("2. Nested item.", 0.85, x: 0.09)] {
+        if !ScreenText.layout([first, next], knownWord: { _ in false }).text.contains("\n\n") {
+            failures.append("Preserve a distinct paragraph or nested item: \(next.text)")
+        }
+    }
+    let continuation = line("Body text.", 0.85, x: 0.09)
+    let title = item("1. Overview", 0.90, bodyX: 0.09, width: 0.25, height: 0.06)
+    for previous in [title, line("1. Missing word boxes", 0.90)] {
+        if !ScreenText.layout([previous, continuation], knownWord: { _ in false }).text.contains("\n\n") {
+            failures.append("Keep a break after a numbered heading or uncertain alignment: \(previous.text)")
+        }
+    }
     let soft = ScreenText.layout([line("A technical\u{00ad}", 0.9), line("word continues.", 0.85)], knownWord: { _ in true })
     if soft.text != "A technicalword continues." { failures.append("Soft hyphens always join") }
     var positioned = document

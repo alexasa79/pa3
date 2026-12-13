@@ -144,7 +144,10 @@ enum ScreenText {
                 let gap = previous.box.minY - line.box.maxY
                 let short = previous.text.count < 100 && previous.box.width < line.box.width * 0.75
                 let heading = short && (previous.box.height > line.box.height * 1.18 || gap > bodyHeight * 0.55)
-                let paragraph = gap > bodyHeight * 0.85 || line.box.minX - previous.box.minX > bodyHeight * 0.8
+                let indent = bodyHeight * 0.8
+                let indented = line.box.minX - previous.box.minX > indent
+                    && !continuesListItem(previous, line, tolerance: indent)
+                let paragraph = gap > bodyHeight * 0.85 || indented
                 if !heading && !paragraph, let join = wrappedJoin(previous.text, line.text, knownWord: knownWord) {
                     if join { // Remove the typographic hyphen, retaining boxes for both word fragments.
                         text.removeLast()
@@ -160,6 +163,17 @@ enum ScreenText {
             spans += line.spans.map { ScreenTextSpan(range: NSRange(location: offset + $0.range.location, length: $0.range.length), box: $0.box) }
         }
         return ScreenTextDocument(text: text, spans: spans)
+    }
+
+    // A hanging indent aligns with the first word after the marker. Only suppress
+    // the horizontal break when Vision actually located that word.
+    private static func continuesListItem(_ previous: ScreenTextLine, _ next: ScreenTextLine, tolerance: CGFloat) -> Bool {
+        func marker(_ text: String) -> NSTextCheckingResult? {
+            NarrationText.listMarker.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count))
+        }
+        guard let prefix = marker(previous.text), marker(next.text) == nil,
+              let body = previous.spans.first(where: { $0.range.location == NSMaxRange(prefix.range) }) else { return false }
+        return abs(next.box.minX - body.box.minX) <= tolerance
     }
 
     private static func wrappedJoin(_ previous: String, _ next: String, knownWord: (String) -> Bool) -> Bool? {
