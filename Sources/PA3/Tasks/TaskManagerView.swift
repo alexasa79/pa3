@@ -746,7 +746,7 @@ final class TaskManagerWindow: NSWindowController, NSWindowDelegate {
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = model.kind.windowTitle
         window.minSize = NSSize(width: 900, height: 480)
-        window.collectionBehavior.insert(.fullScreenPrimary)
+        window.collectionBehavior.formUnion([.fullScreenPrimary, .moveToActiveSpace])
         window.isReleasedWhenClosed = false
         let hosting = NSHostingView(rootView: TaskManagerView(model: model))
         hosting.sizingOptions = []

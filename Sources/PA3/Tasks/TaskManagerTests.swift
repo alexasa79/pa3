@@ -550,6 +550,7 @@ private func runTaskSearchInteractionTests() async -> [String] {
         let manager = TaskManagerWindow(model: model)
         guard let window = manager.window as? TaskNavigationWindow else { return failures + ["task search ui: missing window"] }
         defer { window.orderOut(nil); model.stopMonitoring() }
+        check(window.collectionBehavior.contains(.moveToActiveSpace), "opening Tasks brings its window to the active Space")
         manager.present(forTesting: true)
         window.contentView?.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(80))
