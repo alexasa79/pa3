@@ -16,7 +16,7 @@ function item(blocks) {
   }
   return li;
 }
-test('Amazon accordion list yields its paragraphs instead of owning the whole notice', () => {
+test('An accordion list yields its paragraphs instead of owning the whole notice', () => {
   assert.equal(isStructuralListItem(item([{}, {}])), true);
 });
 test('plain list items and inline spans remain a single narration target', () => {

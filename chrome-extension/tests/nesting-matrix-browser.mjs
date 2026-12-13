@@ -29,7 +29,7 @@ export function nestingCases() {
   }
   visit([]);
   const extras = [
-    ['amazon accordion','<ul><li><button>Expand notice</button><div aria-hidden="false"><div><p>First independent paragraph.</p><p>Second independent paragraph.</p></div></div></li></ul>'],
+    ['accordion in a list item','<ul><li><button>Expand notice</button><div aria-hidden="false"><div><p>First independent paragraph.</p><p>Second independent paragraph.</p></div></div></li></ul>'],
     ['mixed list','<ul><li>First independent paragraph.<table><tr><td>Second independent paragraph.</td></tr></table></li></ul>'],
     ['block spans','<ul><li><span style="display:block">First independent paragraph.</span><span style="display:block">Second independent paragraph.</span></li></ul>'],
     ['parser repaired paragraph table','<p>First independent paragraph.<table><tr><td><p>Second independent paragraph.</p></td></tr></table></p>'],
@@ -98,7 +98,7 @@ export async function checkNestingMatrix(call) {
     const result=matrixAPI.state.hoveredEl===p && overlay?.style.display!=='none';
     matrixAPI.disable();return result;
   })()`,returnByValue:true});
-  assert.equal(hover.result.value,true,'Amazon paragraph hover owns a visible control');
+  assert.equal(hover.result.value,true,'hovering over an accordion paragraph shows its own control');
   const ordered=await call('Runtime.evaluate',{expression:`(() => {
     document.body.innerHTML='<main><ol start="7"><li><p>Alpha paragraph.</p><p>Beta paragraph.</p></li></ol></main>';
     matrixAPI.enable();
@@ -109,5 +109,5 @@ export async function checkNestingMatrix(call) {
     {text:'Seven. Alpha paragraph.',highlightTextOffset:7},
     {text:'Beta paragraph.',highlightTextOffset:0}
   ],'ordered list prefix belongs only to the first paragraph');
-  console.log('PASS: '+cases.length+' nesting matrix cases through five levels, exact text ownership, exclusions, rescan stability, controls, cleanup and Amazon hover.');
+  console.log('PASS: '+cases.length+' nesting matrix cases through five levels, exact text ownership, exclusions, rescan stability, controls, cleanup and accordion paragraph hover.');
 }

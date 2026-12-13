@@ -11,13 +11,13 @@ The generator in `nesting-matrix-browser.mjs` currently produces **7,932 cases**
 | Structural paths | Every sequence of list item, table cell, generic div, custom paragraph container, and blockquote at depths 1–5: 3,905 paths |
 | Pure nesting | Two independent semantic paragraphs at the end of every path: 3,905 cases |
 | Mixed nesting | The same paths, with distinct introduction and conclusion text at every level: another 3,905 cases |
-| Real-world / parser regressions | Amazon accordion, mixed list/table, block spans, and table/list markup inside a paragraph: 5 cases |
+| Real-world / parser regressions | Accordion in a list item, mixed list/table, block spans, and table/list markup inside a paragraph: 5 cases |
 | Leaf representation | Nine container families × eight leaves: 72 cases. Containers add captions, definitions, display:contents, and open disclosures. Leaves include semantic paragraphs, divs, block spans, custom paragraphs, bare text, contents/inline paragraphs, and sentence links |
 | Exclusions | Nine container families × hidden, inert, aria-hidden, display:none, and opacity:0: 45 cases |
 
 Every row compares extracted text with independently constructed expected paragraphs in DOM order. This detects dropped text, merged paragraph boundaries, duplicated narration, and incorrect ordering. It also checks controls exist, rescanning is stable, and disabling restores the original DOM.
 
-Separate assertions hover an Amazon-style paragraph below a long accordion heading and verify its own visible control. A numbered-list check ensures only the first paragraph gets the spoken list number, with the correct highlight offset.
+A separate check hovers over a paragraph far below an accordion heading and verifies that the paragraph has its own visible control. A numbered-list check ensures only the first paragraph gets the spoken list number, with the correct highlight offset.
 
 ## Existing complementary coverage
 
@@ -37,6 +37,6 @@ This exhaustively covers the stated finite grammar, not every possible HTML/CSS/
 
 Shadow DOM, canvas/image-only text, built-in PDF viewers, restricted browser pages, and frames denied extension access are outside this coverage. Bare generic text outside recognized prose roots remains intentionally conservative to avoid reading page navigation. Visual order that differs from DOM order is not reconstructed. Very large, rapidly changing documents still need performance testing.
 
-For each new report, retain the smallest sanitized DOM/CSS reproduction, add its missing dimension to the generator when it generalizes, and assert both positive coverage and nearby negative controls. Keep exact paragraph ownership and reading order assertions; checking only that some control appears would have missed the Amazon failure.
+For each new report, retain the smallest sanitized DOM/CSS reproduction, add its missing dimension to the generator when it generalizes, and assert both positive coverage and nearby negative controls. Keep exact paragraph ownership and reading order assertions; checking only that some control appears would have missed the accordion regression.
 
 The nine-paragraph email-style quotation regression checks individual Play requests, highlighting and layout. See [remaining exceptions](PARAGRAPH_EXCEPTIONS.md) for separate informational audit results.
