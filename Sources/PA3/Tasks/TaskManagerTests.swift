@@ -1006,6 +1006,23 @@ private func runTaskNavigationTests() async -> [String] {
         let beforeNormalTyping = model.draft
         window.sendEvent(event("z", code: 6)); await settle()
         check(model.draft == beforeNormalTyping, "ordinary typing does not insert text in Normal mode")
+        model.editor?.setSelectedRange(NSRange(location: 0, length: 0))
+        window.sendEvent(event(" ", code: 49))
+        try await Task.sleep(for: .milliseconds(650))
+        check(model.editor?.hasPendingLeader == true && model.editorMode == .normal,
+              "a single Space waits for the rest of the command without starting dictation")
+        window.sendEvent(event("i", code: 34))
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let beforeTimestamp = formatter.string(from: Date())
+        window.sendEvent(event("t", code: 17))
+        let afterTimestamp = formatter.string(from: Date())
+        check([beforeTimestamp, afterTimestamp].contains { model.draft == $0 + beforeNormalTyping }
+              && model.editorMode == .normal && model.editor?.hasPendingCommand == false,
+              "Space i t inserts the current local timestamp at the cursor through the window")
+        window.sendEvent(event("u", code: 32)); await settle()
+        check(model.draft == beforeNormalTyping, "timestamp insertion is one undoable edit")
         press(code: 53); await settle()
         check(model.activePane == .tasks, "Escape from Normal returns to tasks")
         let saved = try await store.load()
@@ -1199,7 +1216,14 @@ private func runTaskModalEditorTests() -> [String] {
     var requests = 0
     editor.onDictation = { requests += 1 }
     press(" ", code: 49)
-    check(requests == 1, "Space in Normal mode requests dictation")
+    check(requests == 0 && editor.hasPendingLeader, "Space in Normal mode starts a leader sequence")
+    press(" ", code: 49)
+    check(requests == 1 && !editor.hasPendingCommand, "Space Space requests dictation")
+    press(" ", code: 49); press("i"); press("", code: 53); press("t")
+    check(editor.mode == .normal && !editor.hasPendingCommand && editor.string == original && requests == 1,
+          "Escape cancels the leader sequence without leaving Normal mode")
+    press(" ", code: 49); press("x")
+    check(!editor.hasPendingCommand && editor.string == original, "an unknown leader command is ignored")
     press("i")
     check(editor.mode == .insert, "i enters Insert mode")
     press("", code: 53)

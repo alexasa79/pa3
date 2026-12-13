@@ -6,7 +6,7 @@ struct TaskShortcutHelpView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(model.kind == .tasks ? "Task manager shortcuts" : "Note manager shortcuts").font(.title2)
-            Text("Space starts dictation from Normal mode. Close this reference with ? or Escape.")
+            Text("Space begins a command in Normal mode. Close this reference with ? or Escape.")
                 .font(.callout).foregroundStyle(.secondary)
             Divider()
             ScrollView {
@@ -79,7 +79,8 @@ struct TaskShortcutHelpView: View {
                 "Control-B / F: move left / right", "Control-P / N: move up / down", "Control-V: page down"
             ]),
             ("\(editor) · Normal mode", [
-                "Space: start dictation at the cursor or replace selected text", "i / a: type before / after the cursor",
+                "Space Space / Control-Space: start dictation at the cursor or replace selected text",
+                "Space i t: insert the current local timestamp", "i / a: type before / after the cursor",
                 "I / A: type at the beginning / end of the line", "o / O: insert a line below / above",
                 "h/j/k/l or arrows: move the cursor", "w/b: next / previous word; W/B also split at underscores", "0 / $: beginning / last character of logical line",
                 "gg / G: beginning / end of \(editorLower)", "number + motion: repeat a movement or edit",

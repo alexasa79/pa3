@@ -62,6 +62,8 @@ struct TaskEditorView: NSViewRepresentable {
 /// composed Unicode characters, exact whitespace, and bidirectional layout.
 @MainActor
 final class TaskModalTextView: NSTextView {
+    private static let leaderKey = " "
+
     private enum RepeatableEdit {
         enum Motion { case line, word, partialWord, lineEnd, characterLeft, characterRight }
         enum InsertKind { case beforeCursor, afterCursor, lineStart, lineEnd, openBelow, openAbove }
@@ -154,7 +156,7 @@ final class TaskModalTextView: NSTextView {
         mode = next
         if next != .insert { insertCapture = nil }
         insertionPointColor = next == .insert ? PaperTheme.ink : .clear
-        pending = ""; pendingCount = 1; countText = ""
+        cancelPendingCommand()
         if next == .insert, undoManager != nil {
             undoManager?.beginUndoGrouping()
             groupedInsertion = true
@@ -273,6 +275,7 @@ final class TaskModalTextView: NSTextView {
 
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
+        if result, hasPendingLeader { cancelPendingCommand() }
         needsDisplay = true
         return result
     }
@@ -286,6 +289,7 @@ final class TaskModalTextView: NSTextView {
     }
 
     @objc private func refreshCursor(_ notification: Notification) {
+        if notification.name == NSWindow.didResignKeyNotification, hasPendingLeader { cancelPendingCommand() }
         needsDisplay = true
     }
 
@@ -387,12 +391,24 @@ final class TaskModalTextView: NSTextView {
     }
 
     var hasPendingCommand: Bool { !pending.isEmpty || !countText.isEmpty }
+    var hasPendingLeader: Bool { pending.hasPrefix(Self.leaderKey) }
 
     @discardableResult
     func cancelPendingCommand() -> Bool {
         guard hasPendingCommand else { return false }
         pending = ""; pendingCount = 1; countText = ""
         return true
+    }
+
+    private func insertTimestamp() {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        let timestamp = formatter.string(from: Date())
+        replace(selectedRange(), with: timestamp)
+        stepBackWithinLine()
+        scrollRangeToVisible(selectedRange())
+        lastEdit = .insert(kind: .beforeCursor, insertedText: timestamp)
     }
 
     private func beginInsertCapture(_ trigger: InsertCapture.Trigger) {
@@ -765,6 +781,7 @@ final class TaskModalTextView: NSTextView {
             return
         }
         if event.modifierFlags.contains(.control), event.keyCode == 49 {
+            cancelPendingCommand()
             onDictation?(); return
         }
         if mode == .insert || hasMarkedText() {
@@ -786,9 +803,9 @@ final class TaskModalTextView: NSTextView {
             super.keyDown(with: event)
             return
         }
-        if event.keyCode == 48 { return }
         let key = event.charactersIgnoringModifiers ?? ""
         if event.modifierFlags.contains(.control) {
+            if hasPendingLeader { cancelPendingCommand() }
             if key == "r" {
                 for _ in 0..<max(1, Int(countText) ?? 1) { undoManager?.redo() }
                 pending = ""; pendingCount = 1; countText = ""
@@ -799,9 +816,24 @@ final class TaskModalTextView: NSTextView {
         // Unbound Option chords must not accidentally execute a plain Vim
         // command, such as treating Veda's Alt-U case conversion as undo.
         if event.modifierFlags.contains(.option) {
-            pending = ""; pendingCount = 1; countText = ""
+            cancelPendingCommand()
             return
         }
+        if hasPendingLeader {
+            guard !event.isARepeat else { return }
+            let sequence = pending + key
+            cancelPendingCommand()
+            if !event.modifierFlags.contains(.shift) {
+                switch sequence {
+                case Self.leaderKey + Self.leaderKey: onDictation?()
+                case Self.leaderKey + "i": pending = sequence
+                case Self.leaderKey + "it": insertTimestamp()
+                default: break
+                }
+            }
+            return
+        }
+        if event.keyCode == 48 { return }
         if key.count == 1, key.first?.isASCII == true, key.first?.isNumber == true,
            key != "0" || !countText.isEmpty {
             countText = String((countText + key).prefix(3))
@@ -837,7 +869,8 @@ final class TaskModalTextView: NSTextView {
             return
         }
         switch key {
-        case " ": onDictation?()
+        case Self.leaderKey where !event.isARepeat && !event.modifierFlags.contains(.shift):
+            pending = Self.leaderKey
         case "i":
             setMode(.insert)
             beginInsertCapture(.insert(.beforeCursor))
@@ -909,7 +942,7 @@ final class TaskModalTextView: NSTextView {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard flags == .option, event.charactersIgnoringModifiers?.lowercased() == "q",
               isEditable, mode != .dictation, !hasMarkedText() else { return false }
-        pending = ""; pendingCount = 1; countText = ""
+        cancelPendingCommand()
         let cursor = selectedRange().location
         let rulers = TaskParagraphReflow.rulers
         let rulerIndex: Int
@@ -1021,7 +1054,7 @@ final class TaskModalTextView: NSTextView {
             return true
         }
         let count = mode == .normal && primary.isEmpty ? max(1, Int(countText) ?? 1) : 1
-        pending = ""; countText = ""
+        cancelPendingCommand()
         let commands = motion.commands
         for _ in 0..<count {
             if !flags.contains(.shift), motion == .lineStart || motion == .lineEnd {
@@ -1085,6 +1118,7 @@ final class TaskModalTextView: NSTextView {
 
     private func handleCommand(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.contains(.command) else { return false }
+        if hasPendingLeader { cancelPendingCommand() }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "s": onSave?()
         case "a": selectAll(nil)

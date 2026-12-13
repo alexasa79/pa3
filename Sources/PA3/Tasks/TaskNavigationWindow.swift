@@ -68,7 +68,10 @@ final class TaskNavigationWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, handleTaskKey(event) { return }
-        if event.type == .leftMouseDown || event.type == .rightMouseDown { pendingDeleteID = nil }
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            pendingDeleteID = nil
+            if let editor = model?.editor, editor.hasPendingLeader { editor.cancelPendingCommand() }
+        }
         if event.type == .leftMouseDown, let model, let contentView,
            let hit = contentView.hitTest(contentView.convert(event.locationInWindow, from: nil)) {
             var view: NSView? = hit
@@ -142,6 +145,8 @@ final class TaskNavigationWindow: NSWindow {
         if let text = firstResponder as? NSTextView, !(text is TaskModalTextView) {
             if text.isFieldEditor || model.editorMode != .dictation { return false }
         }
+        if model.activePane == .description, model.editorMode == .normal, let editor = firstResponder as? TaskModalTextView,
+           editor.hasPendingLeader, event.keyCode != 53, flags.subtracting(.shift).isEmpty { return false }
         if question, model.activePane != .description || model.editorMode == .normal {
             model.showingShortcutHelp = true
             return true
