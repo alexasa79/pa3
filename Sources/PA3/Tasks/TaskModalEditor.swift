@@ -94,6 +94,8 @@ final class TaskModalTextView: NSTextView {
     private var pendingCount = 1
     private var countText = ""
     private var yank = ""
+    private var yankHighlight: NSRange?
+    private var yankExpiry: Task<Void, Never>?
     private var lastEdit: RepeatableEdit?
     private var insertCapture: InsertCapture?
     private var isReplayingRepeat = false
@@ -147,6 +149,7 @@ final class TaskModalTextView: NSTextView {
     }
 
     func setMode(_ next: TaskEditorMode, notify: Bool = true) {
+        clearYankHighlight()
         let changed = mode != next
         if groupedInsertion {
             undoManager?.endUndoGrouping()
@@ -192,6 +195,7 @@ final class TaskModalTextView: NSTextView {
     }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        clearYankHighlight()
         beginInsertionUndoGroupIfNeeded()
         return super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
     }
@@ -229,6 +233,15 @@ final class TaskModalTextView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        // A final empty line has no glyph to carry a temporary background.
+        if yankHighlight?.length == 0, let layout = layoutManager, let container = textContainer,
+           layout.extraLineFragmentTextContainer === container {
+            let cell = NSRect(x: textContainerOrigin.x + textGrid.textStartX,
+                              y: textContainerOrigin.y + layout.extraLineFragmentRect.minY,
+                              width: textGrid.cellWidth, height: textGrid.rowHeight)
+            PaperTheme.selection.setFill()
+            cell.intersection(rect).fill()
+        }
         PaperTheme.muted.withAlphaComponent(0.25).setFill()
         let origin = textContainerOrigin.x + textGrid.textStartX
         for column in TaskParagraphReflow.rulers {
@@ -531,6 +544,31 @@ final class TaskModalTextView: NSTextView {
         }
     }
 
+    private func showYankHighlight(_ range: NSRange) {
+        clearYankHighlight()
+        yankHighlight = range
+        // Keep Markdown styling, selection and undo history untouched.
+        if range.length > 0 {
+            layoutManager?.addTemporaryAttribute(.backgroundColor, value: PaperTheme.selection, forCharacterRange: range)
+        }
+        needsDisplay = true
+        yankExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            self?.clearYankHighlight()
+        }
+    }
+
+    private func clearYankHighlight() {
+        guard let range = yankHighlight else { return }
+        yankExpiry?.cancel()
+        yankExpiry = nil
+        yankHighlight = nil
+        if range.length > 0 {
+            layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+        }
+        needsDisplay = true
+    }
+
     @discardableResult
     private func executeOperator(_ operation: String, motion: RepeatableEdit.Motion, count: Int, enterInsert: Bool = true) -> Bool {
         let source = string as NSString
@@ -574,7 +612,8 @@ final class TaskModalTextView: NSTextView {
                 yank += "\n" // yy remains linewise even on the last line.
             }
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(yank, forType: .string)
+            let copiedToClipboard = NSPasteboard.general.setString(yank, forType: .string)
+            if operation == "y", copiedToClipboard { showYankHighlight(range) }
         }
         guard operation != "y" else { return true }
         let logicalStart = lineSelection?.range.location ?? range.location

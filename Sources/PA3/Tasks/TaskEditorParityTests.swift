@@ -1,15 +1,20 @@
 import AppKit
 
 @MainActor
-func runTaskEditorParityTests() -> [String] {
-    var failures: [String] = []
-    func check(_ condition: Bool, _ message: String) { if !condition { failures.append("Veda parity: " + message) } }
-    let pasteboard = NSPasteboard.general
-    let originalItems = (pasteboard.pasteboardItems ?? []).map { original in
+func snapshotTestPasteboard() -> [NSPasteboardItem] {
+    (NSPasteboard.general.pasteboardItems ?? []).map { original in
         let item = NSPasteboardItem()
         for type in original.types { if let data = original.data(forType: type) { item.setData(data, forType: type) } }
         return item
     }
+}
+
+@MainActor
+func runTaskEditorParityTests() -> [String] {
+    var failures: [String] = []
+    func check(_ condition: Bool, _ message: String) { if !condition { failures.append("Veda parity: " + message) } }
+    let pasteboard = NSPasteboard.general
+    let originalItems = snapshotTestPasteboard()
     defer { pasteboard.clearContents(); pasteboard.writeObjects(originalItems) }
     let editor = TaskModalTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 500))
     editor.isRichText = false
@@ -140,9 +145,36 @@ func runTaskEditorParityTests() -> [String] {
     show("alpha beta gamma", at: 2); keys("2cw"); text(" gamma", "counted cw leaves trailing separator untouched"); escape()
     show("a b c d e f g"); keys("2d3w"); text("g", "word operator counts multiply")
 
-    show("one\ntwo", at: 5); keys("yy")
+    func highlightedRange(at point: Int) -> NSRange? {
+        var range = NSRange()
+        let full = NSRange(location: 0, length: editor.string.utf16.count)
+        guard let color = editor.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: point,
+                                                                   longestEffectiveRange: &range, in: full) as? NSColor,
+              color == PaperTheme.selection else { return nil }
+        return range
+    }
+    let words = "🌿 alpha  beta\ngamma\nlast"
+    let alpha = (words as NSString).range(of: "alpha").location
+    show(words, at: alpha + 2); keys("yw")
+    check(highlightedRange(at: alpha) == (words as NSString).range(of: "alpha  ")
+          && pasteboard.string(forType: .string) == "alpha  ", "yw highlights the copied word and spaces after Unicode")
+    check(editor.selectedRange() == NSRange(location: alpha + 2, length: 0) && editor.undoManager?.canUndo == false,
+          "yank feedback neither selects text nor creates an undo step")
+    keys("yW")
+    check(highlightedRange(at: alpha) == nil && highlightedRange(at: alpha + 2) == (words as NSString).range(of: "pha"),
+          "yW replaces the previous highlight with only the word suffix")
+    keys("y$")
+    check(highlightedRange(at: alpha + 2) == (words as NSString).range(of: "pha  beta"), "y$ stops before the newline")
+    keys("2yy")
+    check(highlightedRange(at: 0) == (words as NSString).range(of: "🌿 alpha  beta\ngamma\n"), "2yy highlights both copied lines")
+    show("one\ntwo", at: 5)
+    check(highlightedRange(at: 0) == nil, "changing documents clears the yank highlight")
+    keys("yy")
     check(pasteboard.string(forType: .string) == "two\n", "yy on the last line copies linewise")
     check(editor.selectedRange().location == 5 && editor.string == "one\ntwo", "yy preserves text and cursor")
+    check(highlightedRange(at: 5) == NSRange(location: 4, length: 3), "yy excludes the synthetic final newline from the highlight")
+    show("alpha beta"); keys("yw"); press("x")
+    check(highlightedRange(at: 0) == nil, "editing clears yank feedback immediately")
     for (body, point, command, clipboard, expected, cursor) in [
         ("ABC\nDEF", 5, "p", "123", "ABC\nDE123F", 8),
         ("ABC\nDEF", 5, "P", "123", "ABC\nD123EF", 7),

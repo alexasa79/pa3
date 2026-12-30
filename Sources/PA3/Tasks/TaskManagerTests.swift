@@ -959,6 +959,15 @@ private func runTaskNavigationTests() async -> [String] {
             try await Task.sleep(for: .milliseconds(650))
             check(beforeBlink != nil && renderedEditor() == beforeBlink,
                   "the rendered Normal cursor stays visible across a blink interval while focused")
+            let originalItems = snapshotTestPasteboard()
+            window.sendEvent(event("y", code: 16))
+            window.sendEvent(event("w", code: 13))
+            let duringYank = renderedEditor()
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects(originalItems)
+            check(duringYank != nil && duringYank != beforeBlink, "yw visibly highlights the copied word in the focused editor")
+            try await Task.sleep(for: .milliseconds(650))
+            check(renderedEditor() == beforeBlink, "yank highlight disappears without another keystroke")
             let normal = renderedEditor()
             let hasNormalCursor = editor.normalCursorRect != nil
             try? normal?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("pa3-task-normal-cursor.png"))
@@ -1172,11 +1181,7 @@ private func runTaskModalEditorTests() -> [String] {
     var failures: [String] = []
     func check(_ condition: Bool, _ name: String) { if !condition { failures.append("task editor: " + name) } }
     let pasteboard = NSPasteboard.general
-    let originalItems = (pasteboard.pasteboardItems ?? []).map { original in
-        let item = NSPasteboardItem()
-        for type in original.types { if let data = original.data(forType: type) { item.setData(data, forType: type) } }
-        return item
-    }
+    let originalItems = snapshotTestPasteboard()
     defer { pasteboard.clearContents(); pasteboard.writeObjects(originalItems) }
     let editor = TaskModalTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
     editor.isRichText = false
