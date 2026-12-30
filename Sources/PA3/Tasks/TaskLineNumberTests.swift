@@ -93,6 +93,25 @@ func runTaskLineNumberTests() -> [String] {
         }
         check(textPixels > 100, "the complete scroll view renders description text beside the gutter")
     } else { check(false, "the complete editor renders") }
+    // Drag across the wrapped paragraph and the blank line below it.
+    let region = editor.visibleRect
+    if let before = editor.bitmapImageRepForCachingDisplay(in: region),
+       let during = editor.bitmapImageRepForCachingDisplay(in: region) {
+        editor.cacheDisplay(in: region, to: before)
+        let selection = NSRange(location: 2, length: grid.lineStarts[3])
+        editor.setSelectedRanges([NSValue(range: selection)], affinity: .downstream, stillSelecting: true)
+        editor.cacheDisplay(in: region, to: during)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        let scale = CGFloat(before.pixelsWide) / region.width
+        func columnChanged(at x: CGFloat) -> Bool {
+            let pixel = Int(x * scale)
+            return (0..<before.pixelsHigh).contains { y in
+                before.colorAt(x: pixel, y: y) != during.colorAt(x: pixel, y: y)
+            }
+        }
+        check(columnChanged(at: grid.textStartX + 6 * grid.cellWidth), "dragging highlights the selected text")
+        check(!columnChanged(at: grid.textStartX - 1.5 * grid.cellWidth), "dragging leaves the line numbers unhighlighted")
+    } else { check(false, "the selection renders") }
     let oldBlankBaseline = editor.visibleLineNumbers.first { $0.number == 3 }?.baseline
     window.setContentSize(NSSize(width: 600, height: 250))
     window.contentView?.layoutSubtreeIfNeeded()

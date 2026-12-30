@@ -93,6 +93,10 @@ extension TaskModalTextView {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: dirtyRect.intersection(NSRect(x: 0, y: bounds.minY, width: textGrid.textStartX, height: bounds.height))).addClip()
+        // AppKit extends multiline selections into the paragraph indent.
+        // Restore the canvas under the translucent gutter tint.
+        backgroundColor.setFill()
+        dirtyRect.fill()
         PaperTheme.paper.withAlphaComponent(0.4).setFill()
         dirtyRect.fill()
         let attributes: [NSAttributedString.Key: Any] = [.font: textGrid.font,
