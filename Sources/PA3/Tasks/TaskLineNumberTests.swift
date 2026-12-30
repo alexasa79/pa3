@@ -95,7 +95,8 @@ func runTaskLineNumberTests() -> [String] {
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
                 .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
-            check(region.intersects(rect) && changed(rect.insetBy(dx: 1, dy: 1)) == inside.contains(word),
+            let didChange = changed(rect.insetBy(dx: 1, dy: 1))
+            check(region.intersects(rect) && didChange == inside.contains(word),
                   "\(mode) renders the correct selection background for \(word)")
         }
         check(!changed(NSRect(x: 0, y: region.minY, width: grid.textStartX - 1, height: region.height)),
