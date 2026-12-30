@@ -43,6 +43,17 @@ final class TaskTextGrid: NSObject, @preconcurrency NSLayoutManagerDelegate {
         lineStarts = starts
     }
 
+    func lineIndex(at offset: Int) -> Int {
+        var lower = 0
+        var upper = lineStarts.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if lineStarts[middle] <= offset { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return max(0, lower - 1)
+    }
+
     func layoutManager(_ layoutManager: NSLayoutManager, shouldSetLineFragmentRect lineFragmentRect: UnsafeMutablePointer<NSRect>,
                        lineFragmentUsedRect: UnsafeMutablePointer<NSRect>, baselineOffset: UnsafeMutablePointer<CGFloat>,
                        in textContainer: NSTextContainer, forGlyphRange glyphRange: NSRange) -> Bool {
@@ -62,16 +73,9 @@ extension TaskModalTextView {
         let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
         let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let starts = textGrid.lineStarts
-        var lower = 0
-        var upper = starts.count
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if starts[middle] <= characters.location { lower = middle + 1 }
-            else { upper = middle }
-        }
         let length = (string as NSString).length
         var labels: [(number: Int, baseline: CGFloat)] = []
-        for index in max(0, lower - 1)..<starts.count {
+        for index in textGrid.lineIndex(at: characters.location)..<starts.count {
             let start = starts[index]
             if start >= length || start > NSMaxRange(characters) { break }
             let fragment = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil)

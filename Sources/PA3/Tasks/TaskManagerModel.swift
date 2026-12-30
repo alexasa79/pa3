@@ -318,6 +318,9 @@ final class TaskManagerModel: ObservableObject {
         guard !busy else { return }
         switch editorMode {
         case .normal: leavePane()
+        case .visual, .visualLine:
+            editor?.setMode(.normal, notify: false)
+            changeEditorMode(.normal)
         case .insert:
             editor?.leaveInsertMode(notify: false)
             changeEditorMode(.normal)
@@ -338,7 +341,7 @@ final class TaskManagerModel: ObservableObject {
             expandDueFormulas()
         }
         editorMode = mode
-        if previous == .insert, mode == .normal {
+        if mode == .normal, previous == .insert || (previous.isVisual && dirty) {
             saveDebounce?.cancel()
             saveDebounce = Task { [weak self] in
                 guard !Task.isCancelled else { return }
@@ -744,7 +747,7 @@ final class TaskManagerModel: ObservableObject {
         Task { [self] in
             defer { busy = false }
             await beforeDictation?()
-            let selection = editor?.selectedRange() ?? NSRange(location: (draft as NSString).length, length: 0)
+            let selection = editor?.selectionForReplacement ?? NSRange(location: (draft as NSString).length, length: 0)
             editor?.setMode(.normal, notify: false)
             insertion = TaskDictationInsertion(text: draft, selection: selection)
             activatePane(.description, requestFocus: false)

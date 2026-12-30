@@ -147,7 +147,8 @@ final class TaskNavigationWindow: NSWindow {
         }
         if model.activePane == .description, model.editorMode == .normal, let editor = firstResponder as? TaskModalTextView,
            editor.hasPendingLeader, event.keyCode != 53, flags.subtracting(.shift).isEmpty { return false }
-        if question, model.activePane != .description || model.editorMode == .normal {
+        if question, (firstResponder as? TaskModalTextView)?.awaitingVisualTarget == true { return false }
+        if question, model.activePane != .description || model.editorMode == .normal || model.editorMode.isVisual {
             model.showingShortcutHelp = true
             return true
         }

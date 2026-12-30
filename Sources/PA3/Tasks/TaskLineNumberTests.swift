@@ -59,6 +59,59 @@ func runTaskLineNumberTests() -> [String] {
     show("Unicode", "Title\r\n👨‍👩‍👧‍👦\r\nbody\u{2028}")
     check(grid.lineStarts == [0, 7, 20, 25], "Unicode, CRLF, and Unicode line separators use correct text offsets")
 
+    // Compare rendered backgrounds, not just selectedRange(). A block cursor by itself
+    // changes the bitmap, so sample inside the selection and outside both endpoints.
+    func checkVisualRendering(_ mode: TaskEditorMode, body: String, start: Int, moves: String,
+                              inside: [String], outside: [String]) {
+        show("render-\(mode)-\(moves)", body)
+        editor.setSelectedRange(NSRange(location: start, length: 0))
+        let region = editor.visibleRect
+        guard let layout = editor.layoutManager, let container = editor.textContainer,
+              let before = editor.bitmapImageRepForCachingDisplay(in: region),
+              let after = editor.bitmapImageRepForCachingDisplay(in: region) else {
+            check(false, "can render Visual selection"); return
+        }
+        editor.cacheDisplay(in: region, to: before)
+        editor.setMode(mode)
+        for key in moves {
+            editor.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: String(key),
+                charactersIgnoringModifiers: String(key), isARepeat: false, keyCode: 0)!)
+        }
+        editor.cacheDisplay(in: region, to: after)
+        let scale = CGFloat(before.pixelsWide) / region.width
+        func changed(_ rect: NSRect) -> Bool {
+            let area = rect.intersection(region).offsetBy(dx: -region.minX, dy: -region.minY)
+            guard !area.isEmpty else { return false }
+            for y in Int(area.minY * scale)..<Int(area.maxY * scale) {
+                for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+                    if before.colorAt(x: x, y: y) != after.colorAt(x: x, y: y) { return true }
+                }
+            }
+            return false
+        }
+        for word in inside + outside {
+            let range = (body as NSString).range(of: word)
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                .offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+            check(region.intersects(rect) && changed(rect.insetBy(dx: 1, dy: 1)) == inside.contains(word),
+                  "\(mode) renders the correct selection background for \(word)")
+        }
+        check(!changed(NSRect(x: 0, y: region.minY, width: grid.textStartX - 1, height: region.height)),
+              "\(mode) never colors the line-number gutter")
+        check(editor.string == body, "rendering \(mode) preserves Markdown source")
+    }
+    let markdown = "# Heading\nA [link](url) and **bold**\nOutside"
+    for mode in [TaskEditorMode.visual, .visualLine] {
+        checkVisualRendering(mode, body: markdown, start: 0, moves: "j$",
+                             inside: ["Heading", "link", "bold"], outside: ["Outside"])
+    }
+    checkVisualRendering(.visual, body: "The quick brown fox", start: 4, moves: "10l",
+                         inside: ["uick", "brow"], outside: ["The", "fox"])
+    checkVisualRendering(.visual, body: "Start " + String(repeating: "word ", count: 11) + "final.\nBelow",
+                         start: 0, moves: "$", inside: ["word", "final"], outside: ["Below"])
+
     let wrapped = "Task subject\n" + String(repeating: "A wrapped paragraph with words. ", count: 3) + "\n\n#due:2026-11-15"
     show("wrapped", wrapped)
     check(grid.lineStarts.count == 4 && editor.visibleLineNumbers.prefix(2).map(\.number) == [1, 2],

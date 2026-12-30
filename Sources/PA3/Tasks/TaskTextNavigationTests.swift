@@ -167,8 +167,6 @@ func runTaskTextNavigationTests() -> [String] {
         expect("Right", from: 6, code: 124, range: NSRange(location: 7, length: 0))
         expect("Up", from: 17, code: 126, range: NSRange(location: 0, length: 0))
         expect("Down", from: 0, code: 125, range: NSRange(location: 17, length: 0))
-        expect("Shift-Left", from: 6, code: 123, flags: .shift, range: NSRange(location: 5, length: 1))
-        expect("Shift-Right", from: 6, code: 124, flags: .shift, range: NSRange(location: 6, length: 1))
         expect("Control-A", from: 26, code: 0, flags: .control, range: NSRange(location: 17, length: 0), text: "a")
         expect("Control-E", from: 26, code: 14, flags: .control, range: lineEnd, text: "e")
         expect("Control-B", from: 26, code: 11, flags: .control, range: NSRange(location: 25, length: 0), text: "b")
@@ -177,6 +175,18 @@ func runTaskTextNavigationTests() -> [String] {
         expect("Control-N", from: 0, code: 45, flags: .control, range: NSRange(location: 17, length: 0), text: "n")
         expect("translated Fn-Left/Home", from: 26, code: 123, range: NSRange(location: 17, length: 0), text: "\u{f729}")
         expect("translated Fn-Right/End", from: 26, code: 124, range: lineEnd, text: "\u{f72b}")
+
+        for (code, start, range) in [(UInt16(123), 6, NSRange(location: 5, length: 2)),
+                                     (124, 6, NSRange(location: 6, length: 2)),
+                                     (125, 0, NSRange(location: 0, length: 18)),
+                                     (126, 17, NSRange(location: 0, length: 18))] {
+            editor.setMode(mode)
+            editor.setSelectedRange(NSRange(location: start, length: 0))
+            press(code, flags: .shift)
+            check(editor.mode == .visual && editor.selectedRange() == range && editor.string == body,
+                  "\(mode) Shift-arrow \(code) enters inclusive Visual mode")
+            editor.setMode(.normal)
+        }
 
         let unicode = "A 👨‍👩‍👧‍👦 שלום B"
         let emoji = (unicode as NSString).range(of: "👨‍👩‍👧‍👦")
@@ -188,8 +198,8 @@ func runTaskTextNavigationTests() -> [String] {
         press(123)
         check(editor.selectedRange().location == emoji.location, "\(mode) Left skips a whole composed character")
         press(124, flags: .shift)
-        check(editor.selectedRange() == emoji, "\(mode) Shift-Right selects the whole composed character")
-        check(editor.string == unicode && editor.mode == mode, "Unicode navigation preserves text and mode")
+        check(editor.selectedRange() == NSRange(location: emoji.location, length: emoji.length + 1), "\(mode) Shift-Right selects the whole composed character")
+        check(editor.string == unicode && editor.mode == .visual, "Shift-Right enters Visual without changing Unicode text")
 
         let prefix = String(repeating: "word ", count: 24)
         let trailingEmoji = "👨‍👩‍👧‍👦"

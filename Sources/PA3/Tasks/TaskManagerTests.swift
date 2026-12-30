@@ -968,6 +968,20 @@ private func runTaskNavigationTests() async -> [String] {
             check(duringYank != nil && duringYank != beforeBlink, "yw visibly highlights the copied word in the focused editor")
             try await Task.sleep(for: .milliseconds(650))
             check(renderedEditor() == beforeBlink, "yank highlight disappears without another keystroke")
+            window.sendEvent(event("v", code: 9))
+            window.sendEvent(event("\u{f703}", code: 124))
+            await settle()
+            check(model.editorMode == .visual && editor.selectedRange() == NSRange(location: 0, length: 2)
+                  && renderedEditor() != beforeBlink && editor.normalCursorRect?.minX != cursor.minX,
+                  "Visual highlights text and moves the active block in the focused editor")
+            window.sendEvent(event("V", code: 9, flags: .shift))
+            await settle()
+            check(model.editorMode == .visualLine && editor.selectedRange() == TaskEditorText.line(editor.string as NSString, at: 0).range,
+                  "Shift-V switches to Visual Line in the description pane")
+            press(code: 53)
+            check(model.editorMode == .normal && model.activePane == .description && window.firstResponder === editor
+                  && editor.selectedRange() == NSRange(location: 1, length: 0), "Escape exits Visual without leaving the editor")
+            editor.setSelectedRange(NSRange(location: 0, length: 0))
             let normal = renderedEditor()
             let hasNormalCursor = editor.normalCursorRect != nil
             try? normal?.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("pa3-task-normal-cursor.png"))
@@ -1004,6 +1018,20 @@ private func runTaskNavigationTests() async -> [String] {
         check(model.tasks.count == initialCount, "Command-N does nothing in description")
         check(!window.handleTaskKey(event("n")) && !model.showingNewProjectPrompt,
               "plain n in the description does not create a task or project")
+        // Entering Visual from Insert must preserve pending edits until Escape.
+        model.editor?.setMode(.insert)
+        model.editor?.insertText("Start ", replacementRange: NSRange(location: 0, length: 0))
+        window.sendEvent(event("\u{f702}", code: 123, flags: .shift))
+        await settle()
+        check(model.editorMode == .visual && model.editor?.mode == .visual && model.dirty,
+              "Shift-Left exits Insert into Visual without dropping the draft")
+        window.sendEvent(event("f", code: 3))
+        check(!window.handleTaskKey(event("?", code: 44, flags: .shift)), "f? searches instead of opening help")
+        window.sendEvent(event("?", code: 44, flags: .shift))
+        press(code: 53)
+        for _ in 0..<200 where model.dirty { try? await Task.sleep(for: .milliseconds(10)) }
+        check(model.editorMode == .normal && !model.dirty && model.draft.hasPrefix("Start "),
+              "leaving Visual saves the Insert draft")
         model.editor?.setMode(.insert)
         check(model.editor?.normalCursorRect == nil && model.editor?.shouldDrawInsertionPoint == true,
               "Insert restores the native insertion caret")

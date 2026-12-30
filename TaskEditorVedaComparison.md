@@ -21,12 +21,12 @@ The scope is editing one task description. PA3 keeps AppKit text storage, Unicod
 | `dw` / `cw` / `yw` | Operate on the whole current word, even from its middle. Deletion/yank can include following horizontal whitespace; change leaves that separator. | Could consume a newline after the word or act on an entire punctuation run. | Preserves line breaks for a single word operation, treats punctuation individually, and supports counted words. |
 | `dW` / `cW` / `yW` | Start at the cursor and stop at word end, without trailing whitespace. | Uppercase deletion/yank included trailing whitespace. | Uses the partial-word range. Operator `W` still treats underscore as part of the word, unlike navigation `W`. |
 | Operator counts | Prefix and infix counts multiply, such as `2d3w`. | Concatenated the digits or retained an ambiguous count. | Multiplies the two counts. |
-| `h` / `l`, plain Normal Left/Right | Stay within the current logical line; Right stops on its last character. | Could cross the newline using native insertion-caret movement. | Stays in that logical line. Shift-selection and Insert arrows retain native behavior. |
+| `h` / `l`, plain Normal Left/Right | Stay within the current logical line; Right stops on its last character. | Could cross the newline using native insertion-caret movement. | Stays in that logical line. Plain Shift-arrows now enter Visual. Other modified selections keep native behavior. |
 | `0` / `$` / `A` | Refer to the logical line, including across visual wrapping. `$` selects its last character; `A` selects the insertion point after it. | Used native visual-row movement and insertion positions. | Uses logical boundaries. PA3's additional `I` also uses logical line start. |
 | `a` on an empty line | Enter Insert on that line. | Could move across its newline first. | Stays on the empty line. |
 | `G` | Select the last character of the last text line, skipping the implicit empty row after a terminal newline. | Selected the insertion position at absolute EOF. | Follows Veda's Normal-mode target. |
 | Escape from Insert | Move back one character and enter Normal. | Kept the insertion position. | Moves back one composed character, without crossing line start; remains in the description pane. |
-| `o` / `O` / Insert Return | Carry indentation into a new plain-text line; `O` uses the preceding line's context. | Inserted an unindented newline. | Carries plain leading spaces/tabs. Language-aware and deeper empty-line context remain a gap below. |
+| `o` / `O` / Insert Return | Carry indentation into a new plain-text line; `O` uses the preceding line's context. | Inserted an unindented newline. | Carries plain leading spaces/tabs. |
 | `u` / `U` | Counted undo/redo is repeated by Veda's command dispatcher. | Ignored counts. | Supports counted undo/redo. |
 | Unimplemented Option chords | A modified command is distinct from its plain key. | Could interpret an unsupported Option-U as undo. | Unbound Option chords are ignored in Normal mode; supported Option navigation remains native. |
 
@@ -34,20 +34,33 @@ The scope is editing one task description. PA3 keeps AppKit text storage, Unicod
 
 PA3 now groups a change command and its typed replacement into one undo step. This is an atomic-edit improvement, not an assertion of identical Veda history: Veda's single-cursor change paths can record the initial deletion before starting the Insert session. Veda also groups some counted edits as separate repeated history entries; PA3 groups counted paste, deletion, and joins into one action.
 
+## Visual modes
+
+Compared on December 30, 2026 with Veda `2d666c6`. PA3 tests use AppKit key events and rendered editor images. Run `make task-manager-test` in PA3.
+
+| Veda coverage in `internal/editor` | PA3 coverage in `Sources/PA3/Tasks` |
+| --- | --- |
+| `visual_line_mode_test.go`, `visual_find_till_test.go` | `TaskEditorParityTests.swift` checks forward and backward ranges, final lines, yank, delete, Escape, `f` and `t`. |
+| `indent_test.go`, `case_transform_test.go`, `move_lines_test.go` | `TaskEditorParityTests.swift` checks counted shifts, both case commands, moving a selected block, reverse direction, bounds, CRLF and undo. |
+| `delete_test.go`, `visual_toggle_comment_test.go` | `TaskEditorParityTests.swift` checks clipboard contents after deletion, pasting after a subsequent copy, and toggling comments within a labeled code fence. |
+| `visual_mode_rendering_test.go`, `visual_selection_final_test.go`, `visual_mode_line_numbers_test.go`, `line_wrapping_test.go` | `TaskLineNumberTests.swift` compares pixels inside and outside selections and across the gutter. `TaskManagerTests.swift` checks the moving cursor and window routing. |
+| Markdown links, headings and tables | `TaskLineNumberTests.swift` checks styled spans and wrapping. `TaskEditorParityTests.swift` checks copying table source. PA3 shows Markdown source directly. |
+| Shift-arrow bindings | `TaskTextNavigationTests.swift` checks all four directions from Normal and Insert. `TaskManagerTests.swift` verifies that Escape saves a pending Insert draft. |
+
+PA3 keeps whole-line change and deletion consistent with its own `cc` and `dd`, including the separator before the next line or at EOF. It keeps the transformed text selected after case conversion. It also supports `hjkl`, swapping ends with `o`, pasting over selections and dictation. Moving lines preserves their existing indentation. Veda can reindent based on source language and uses Ollama for selection spelling and punctuation checks. PA3 retains native spelling in Notes.
+
 ## Remaining differences and missing features
 
 | Area | Veda | PA3 today | Suggested priority |
 | --- | --- | --- | --- |
 | Repeat last change | `.` repeats the operation, inserted text, and count. | Supported for `dd`/`dw`/`dW`/`d$`/`D`, `cc`/`cw`/`cW`/`c$`/`C` + text, `i`/`a`/`I`/`A`/`o`/`O` + text, `x`, `p`/`P`, and `J`, with counts and single-step undo. | Done |
-| Registers and clipboard | Named registers and the delete register, including `'dp`; deletes need not overwrite the system clipboard. | Deliberate PA3 choice: as a local macOS editor, deletes cut directly into the system clipboard so `dd` → `p` works out of the box. | Retained |
-| Visual selection | `v` / `V`, selection operators, visual indentation and case conversion. | Native Shift-selection and Command-C/X/V; `x` and paste handle explicit selections. No Veda visual modes. | High |
+| Visual selection | `v` / `V`, selection operators, visual indentation and case conversion. | `v` and `V` support inclusive selection, movement, editing, indentation and case conversion. Shift-arrows start Visual from Normal and Insert. Indenting keeps Visual active. | Partial |
 | Text objects and operator motions | `iw` / `aw`, bracket objects, arguments, blocks, functions, whole-buffer objects; character and line motions after an operator. | Only doubled line operators, `w`, `W`, and `$` are parsed. For example, `diw`, `dA`, and `d` + Down are not implemented. | High |
-| Character search | `f` / `t` and their operator forms. | Missing. | Medium |
+| Character search | `f` / `t` and their operator forms. | Both visual modes support character search. Normal-mode and operator forms remain missing. | Medium |
 | Modal search | Forward `/`, backward `?`, `n` / `N`, and `*` for current word. | `/` and Command-F open the native Find bar. No modal search state or `n` / `N` / `*`. `?` is deliberately reserved for shortcut help. | Medium |
-| Indentation | Configurable tabs/spaces, `>>` / `<<`, `==`, brace/parenthesis/Python rules, and nearest significant-line context for blank lines. | Basic leading whitespace is carried by `o` / `O` / Return. Tab and other Insert deletion shortcuts otherwise use AppKit. No coding-language engine or shift/reindent operators. | Medium |
-| Line reordering | Ctrl/Option-Up/Down moves lines. | Those keys navigate paragraphs. Changing that would replace established native shortcuts. | Medium; shortcut decision needed |
-| Case conversion | Option-U / Option-L in Normal and Visual modes. | Missing; unsupported Option chords no longer fall through to undo/movement. | Medium |
-| Paragraph rewrap | Option-Q reflows a paragraph. | Only visual wrapping; stored text is not reflowed. | Medium |
+| Line reordering | Ctrl/Option-Up/Down moves lines. | Visual Line moves a block with either modifier. Other modes retain paragraph navigation. | Partial |
+| Case conversion | Option-U / Option-L in Normal and Visual modes. | Implemented for visual selections. Normal-mode word conversion is still missing. | Medium |
+| Paragraph rewrap | Option-Q reflows a paragraph. | Option-Q cycles through 80, 100 and 120 columns. | Done |
 | Temporary Normal mode | Ctrl-O performs a Normal command and returns to Insert. | Missing. | Low |
 | Multiple cursors | Cursor mode, virtual cursors, synchronized edits/alignment. | One native selection. | Low |
 | Pending-command feedback | Key hints and command state feedback. | A pending `d` / `c` / `y` has no visible hint. Unsupported sequences are cancelled. | Low |
@@ -59,12 +72,14 @@ PA3 now groups a change command and its typed replacement into one undo step. Th
 
 | Behavior | PA3 choice |
 | --- | --- |
+| Clipboard | Delete and change commands copy to the macOS clipboard. Both `p` and `P` read its current text. |
+| Markdown indentation | `o`, `O` and Return carry leading whitespace. Normal and Visual support `>>` and `<<`. Moving lines preserves their indentation. |
 | Dictation | Space in Normal and Control-Space in Insert start the shared PA3 dictation session. Finishing dictation leaves the insertion point after its inserted passage. Veda has no equivalent mode. |
 | Append dictation after the `G` correction | Use `G`, then `A`, then Control-Space. The former `G`, `$`, Space recipe would now insert before the last character, so the help and README were updated. |
 | Pane navigation and closing | Escape in Normal returns to tasks; `q` closes Tasks outside Insert. Command-Q/W close this window and keep PA3 running. |
 | Saving | Insert and Dictation keep a draft; returning to Normal commits it. Normal edits autosave. No file-command mode. |
 | Whitespace | Preserve exact prose and hashtag text. Unlike Veda's Insert exit, PA3 does not automatically trim trailing spaces from changed lines. |
-| Native navigation | Home/End, Command/Control/Option navigation, Shift-selection, Find, and Command clipboard shortcuts retain their documented native behavior. On wrapped lines or at line ends, these can differ from Veda's Normal-mode keys; `0` / `$` / `A` use the Veda logical-line rules. |
+| Native navigation | Home/End, Command/Control/Option navigation outside Visual Line, modified Shift-selection, Find, and Command clipboard shortcuts retain their documented native behavior. On wrapped lines or at line ends, these can differ from Veda's Normal-mode keys; `0` / `$` / `A` use the Veda logical-line rules. |
 | Additional shortcuts | `I` remains available. Control-R remains a redo alias; Veda binds Control-R to file reload. |
 | Unicode and separators | Preserve AppKit input composition and composed graphemes. Whole-line deletion handles CRLF and Unicode separators as complete boundaries. New inserted line breaks use LF. Veda's rope and several editing paths operate on UTF-8 bytes/runes and LF. |
 

@@ -75,10 +75,11 @@ struct TaskShortcutHelpView: View {
                 "Ctrl-Home/End: beginning / end of \(editorLower)", "⌘↑ / ⌘↓: beginning / end of \(editorLower)",
                 "Ctrl/Option + ↑/↓: beginning / end of paragraph", "Page Up / Down: move by a page",
                 "Option-Q: reflow at 80 columns; repeat at the same cursor position to cycle through 100 and 120",
-                "Shift + navigation: extend the text selection", "Control-A / E: beginning / end of line",
+                "Shift + arrow: start Visual mode and extend the selection", "Control-A / E: beginning / end of line",
                 "Control-B / F: move left / right", "Control-P / N: move up / down", "Control-V: page down"
             ]),
             ("\(editor) · Normal mode", [
+                "v / V: select characters or whole lines in Visual mode",
                 "Space Space / Control-Space: start dictation at the cursor or replace selected text",
                 "Space i t: insert the current local timestamp", "i / a: type before / after the cursor",
                 "I / A: type at the beginning / end of the line", "o / O: insert a line below / above",
@@ -94,6 +95,21 @@ struct TaskShortcutHelpView: View {
                 "J: join lines", ">> / <<: indent / unindent by 4 spaces", ".: repeat the last change", "u / U / Control-R: undo / redo / redo", "/ or Command-F: find text",
                 "Command-S: retry saving in Normal mode"
             ] + (model.kind == .notes ? ["z=: show spelling suggestions for the word under the cursor"] : [])),
+            ("\(editor) · Visual and Visual Line", [
+                "v / V: switch between characters and lines. Repeat the active key to exit",
+                "h j k l / arrows: extend or shrink the selection. Up and Down follow logical lines",
+                "w W b B / 0 $ / gg G: move by word, line boundary or document boundary",
+                "f / t + character: extend through or just before the next match on this line",
+                "o: switch the moving end of the selection",
+                "y / d or x / c: copy, delete or replace by typing",
+                "p / P: replace with clipboard text",
+                ">> / <<: indent or unindent selected lines. A count sets the number of levels",
+                "Ctrl/Option + ↑/↓: move selected lines in Visual Line mode",
+                "Control-/: toggle comments inside a language-labeled code block",
+                "Option-U / Option-L: convert to uppercase or lowercase",
+                "Space Space / Control-Space: replace the selection with dictation",
+                "Escape: return to Normal at the moving end"
+            ]),
             ("\(editor) · Insert mode", [
                 "Escape: save and return to Normal, keeping the \(editorLower) focused",
                 "Tab / Shift-Tab: indent / unindent by 4 spaces",

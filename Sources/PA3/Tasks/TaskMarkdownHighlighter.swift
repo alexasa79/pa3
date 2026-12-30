@@ -52,7 +52,22 @@ enum TaskMarkdownHighlighter {
         analyze(in: text, highlightTaskTags: highlightTaskTags).tokens
     }
 
-    private static func analyze(in text: String, highlightTaskTags: Bool) -> (tokens: [MarkdownToken], highlightedCodeRanges: [NSRange]) {
+    private typealias CodeBlock = (range: NSRange, language: CodeLanguage)
+
+    static func lineCommentPrefix(in text: String, for range: NSRange) -> String? {
+        let blocks = analyze(in: text, highlightTaskTags: false).highlightedCodeRanges
+        guard let block = blocks.first(where: {
+            $0.range.location <= range.location && NSMaxRange(range) <= NSMaxRange($0.range)
+        }) else { return nil }
+        switch block.language {
+        case .swift, .go, .c, .cpp, .rust, .javascript, .typescript: return "//"
+        case .python, .bash, .yaml, .make: return "#"
+        case .sql: return "--"
+        case .json: return nil
+        }
+    }
+
+    private static func analyze(in text: String, highlightTaskTags: Bool) -> (tokens: [MarkdownToken], highlightedCodeRanges: [CodeBlock]) {
         let units = Array(text.utf16)
         guard !units.isEmpty else { return ([], []) }
 
@@ -221,13 +236,13 @@ enum TaskMarkdownHighlighter {
         }
 
         // Tokenize syntax inside language-labeled fenced code blocks.
-        var highlightedCodeRanges: [NSRange] = []
+        var highlightedCodeRanges: [CodeBlock] = []
         for block in highlightedBlocks {
             let blockStart = lines[block.startLine].start
             let blockEnd = lines[block.endLine].end
             guard blockStart < blockEnd else { continue }
             let blockRange = NSRange(location: blockStart, length: blockEnd - blockStart)
-            highlightedCodeRanges.append(blockRange)
+            highlightedCodeRanges.append((blockRange, block.language))
             for codeToken in TaskCodeHighlighter.tokenize(units, range: blockRange, language: block.language) {
                 tokens.append(MarkdownToken(range: codeToken.range, kind: .codeSyntax(codeToken.kind)))
             }
@@ -292,7 +307,7 @@ enum TaskMarkdownHighlighter {
                         .backgroundColor: PaperTheme.Syntax.codeBackground
                     ], range: token.range)
                 case .codeBlock:
-                    let hasLanguage = highlightedCodeRanges.contains { NSIntersectionRange($0, token.range).length > 0 }
+                    let hasLanguage = highlightedCodeRanges.contains { NSIntersectionRange($0.range, token.range).length > 0 }
                     storage.addAttributes([
                         .font: regular,
                         .foregroundColor: hasLanguage ? PaperTheme.ink : PaperTheme.Syntax.code,

@@ -1,7 +1,12 @@
 import AppKit
 import SwiftUI
 
-enum TaskEditorMode: String { case normal = "NORMAL", insert = "INSERT", dictation = "DICTATION" }
+enum TaskEditorMode: String {
+    case normal = "NORMAL", insert = "INSERT", dictation = "DICTATION"
+    case visual = "VISUAL", visualLine = "VISUAL LINE"
+
+    var isVisual: Bool { self == .visual || self == .visualLine }
+}
 
 struct TaskEditorView: NSViewRepresentable {
     @ObservedObject var model: TaskManagerModel
@@ -65,7 +70,7 @@ final class TaskModalTextView: NSTextView {
     private static let leaderKey = " "
 
     private enum RepeatableEdit {
-        enum Motion { case line, word, partialWord, lineEnd, characterLeft, characterRight }
+        enum Motion { case line, word, partialWord, lineEnd, characterLeft, characterRight, selection }
         enum InsertKind { case beforeCursor, afterCursor, lineStart, lineEnd, openBelow, openAbove }
 
         case delete(motion: Motion, count: Int)
@@ -74,7 +79,7 @@ final class TaskModalTextView: NSTextView {
         case deleteChar(count: Int)
         case paste(after: Bool, count: Int)
         case join(count: Int)
-        case indent(increase: Bool, count: Int)
+        case indent(increase: Bool, count: Int, levels: Int = 1)
     }
 
     private struct InsertCapture {
@@ -89,11 +94,15 @@ final class TaskModalTextView: NSTextView {
 
     let textGrid = TaskTextGrid()
     private(set) var mode: TaskEditorMode = .normal
+    // AppKit stores an ordered range. Keep both inclusive endpoints for reversals.
+    private var visualAnchor = 0
+    private var visualHead = 0
+    private var visualColumn: Int?
+    private var editingVisualSelection = false
     private var documentID: String?
     private var pending = ""
     private var pendingCount = 1
     private var countText = ""
-    private var yank = ""
     private var yankHighlight: NSRange?
     private var yankExpiry: Task<Void, Never>?
     private var lastEdit: RepeatableEdit?
@@ -150,6 +159,19 @@ final class TaskModalTextView: NSTextView {
 
     func setMode(_ next: TaskEditorMode, notify: Bool = true) {
         clearYankHighlight()
+        if next.isVisual && !mode.isVisual {
+            if mode == .insert {
+                if expandsDueFormulas { expandDueDateFormulas() }
+                finishInsertCapture()
+            } else {
+                clampNormalCursor()
+            }
+            visualAnchor = selectedRange().location
+            visualHead = visualAnchor
+            visualColumn = nil
+        } else if mode.isVisual && !next.isVisual {
+            setSelectedRange(NSRange(location: min(visualHead, string.utf16.count), length: 0))
+        }
         let changed = mode != next
         if groupedInsertion {
             undoManager?.endUndoGrouping()
@@ -160,6 +182,7 @@ final class TaskModalTextView: NSTextView {
         if next != .insert { insertCapture = nil }
         insertionPointColor = next == .insert ? PaperTheme.ink : .clear
         cancelPendingCommand()
+        if next.isVisual { updateVisualSelection() }
         if next == .insert, undoManager != nil {
             undoManager?.beginUndoGrouping()
             groupedInsertion = true
@@ -188,6 +211,7 @@ final class TaskModalTextView: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
+        if mode.isVisual && !editingVisualSelection { endVisualKeepingSelection() }
         applySubjectStyle()
         needsDisplay = true
         if let documentID { documentTexts[documentID] = string }
@@ -252,11 +276,11 @@ final class TaskModalTextView: NSTextView {
     }
 
     var normalCursorRect: NSRect? {
-        guard mode == .normal, isEditable, !hasMarkedText(), selectedRange().length == 0,
+        guard mode.isVisual || (mode == .normal && selectedRange().length == 0), isEditable, !hasMarkedText(),
               let window, window.firstResponder === self,
               (window as? TaskNavigationWindow)?.hasTaskKeyboardFocus ?? window.isKeyWindow else { return nil }
         let source = string as NSString
-        let location = min(selectedRange().location, source.length)
+        let location = min(mode.isVisual ? visualHead : selectedRange().location, source.length)
         let caret = firstRect(forCharacterRange: NSRange(location: location, length: 0), actualRange: nil)
         var rect = convert(window.convertFromScreen(caret), from: nil)
         guard rect.height > 0 else { return nil }
@@ -273,6 +297,11 @@ final class TaskModalTextView: NSTextView {
             }
         }
         return rect
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if mode.isVisual { setMode(.normal) }
+        super.mouseDown(with: event)
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
@@ -405,6 +434,7 @@ final class TaskModalTextView: NSTextView {
 
     var hasPendingCommand: Bool { !pending.isEmpty || !countText.isEmpty }
     var hasPendingLeader: Bool { pending.hasPrefix(Self.leaderKey) }
+    var awaitingVisualTarget: Bool { mode.isVisual && (pending == "f" || pending == "t") }
 
     @discardableResult
     func cancelPendingCommand() -> Bool {
@@ -486,9 +516,13 @@ final class TaskModalTextView: NSTextView {
         if selectedRange() != clamped { setSelectedRange(clamped) }
     }
 
+    private func copyToClipboard(_ text: String) -> Bool {
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setString(text, forType: .string)
+    }
+
     private func pasteModal(after: Bool, count: Int) {
-        let content = NSPasteboard.general.string(forType: .string) ?? yank
-        guard !content.isEmpty else { return }
+        guard let content = NSPasteboard.general.string(forType: .string), !content.isEmpty else { return }
         let source = string as NSString
         let point = selectedRange().location
         if selectedRange().length > 0 {
@@ -570,7 +604,8 @@ final class TaskModalTextView: NSTextView {
     }
 
     @discardableResult
-    private func executeOperator(_ operation: String, motion: RepeatableEdit.Motion, count: Int, enterInsert: Bool = true) -> Bool {
+    private func executeOperator(_ operation: String, motion: RepeatableEdit.Motion, count: Int,
+                                 enterInsert: Bool = true, selection: NSRange? = nil) -> Bool {
         let source = string as NSString
         let point = min(selectedRange().location, source.length)
         var range: NSRange?
@@ -588,6 +623,18 @@ final class TaskModalTextView: NSTextView {
             range = TaskEditorText.words(source, at: point, count: count, whole: false, trailingSpace: false)
         case .lineEnd:
             range = NSRange(location: point, length: lineEnd(point) - point)
+        case .selection:
+            if let selection {
+                range = selection
+            } else {
+                // Dot repeats the character count, not the original UTF-16 length.
+                var end = point
+                for _ in 0..<count {
+                    guard end < source.length else { break }
+                    end = NSMaxRange(source.rangeOfComposedCharacterSequence(at: end))
+                }
+                range = NSRange(location: point, length: end - point)
+            }
         case .characterLeft, .characterRight:
             let line = TaskEditorText.line(source, at: point)
             var end = point
@@ -605,15 +652,15 @@ final class TaskModalTextView: NSTextView {
             }
         }
         guard let range else { return false }
-        let copied = source.substring(with: lineSelection?.range ?? range)
-        if !copied.isEmpty || (operation == "y" && lineSelection != nil) {
-            yank = copied
-            if operation == "y", let lines = lineSelection, lines.contentEnd == NSMaxRange(lines.range) {
-                yank += "\n" // yy remains linewise even on the last line.
-            }
-            NSPasteboard.general.clearContents()
-            let copiedToClipboard = NSPasteboard.general.setString(yank, forType: .string)
-            if operation == "y", copiedToClipboard { showYankHighlight(range) }
+        var copied = source.substring(with: lineSelection?.range ?? range)
+        if operation == "y", let lines = lineSelection, lines.contentEnd == NSMaxRange(lines.range) {
+            copied += "\n" // yy remains linewise even on the last line.
+        } else if operation == "d", copied.isEmpty, range.length > 0 {
+            copied = source.substring(with: range) // Deleting a final empty line removes its separator.
+        }
+        if !copied.isEmpty {
+            let didCopy = copyToClipboard(copied)
+            if operation == "y", didCopy { showYankHighlight(range) }
         }
         guard operation != "y" else { return true }
         let logicalStart = lineSelection?.range.location ?? range.location
@@ -654,18 +701,17 @@ final class TaskModalTextView: NSTextView {
 
     private func deleteCharacters(count: Int) {
         let source = string as NSString
-        let point = min(selectedRange().location, source.length)
-        if selectedRange().length > 0 {
-            replace(selectedRange(), with: "")
-            if !isReplayingRepeat { lastEdit = .deleteChar(count: count) }
-        } else if point < source.length {
-            var range = source.rangeOfComposedCharacterSequence(at: point)
+        var range = selectedRange()
+        if range.length == 0 {
+            guard range.location < source.length else { return }
+            range = source.rangeOfComposedCharacterSequence(at: range.location)
             for _ in 1..<count where NSMaxRange(range) < source.length {
                 range = NSUnionRange(range, source.rangeOfComposedCharacterSequence(at: NSMaxRange(range)))
             }
-            replace(range, with: "")
-            if !isReplayingRepeat { lastEdit = .deleteChar(count: count) }
         }
+        _ = copyToClipboard(source.substring(with: range))
+        replace(range, with: "")
+        if !isReplayingRepeat { lastEdit = .deleteChar(count: count) }
     }
 
     private func replayLastEdit(explicitCount: Int?) {
@@ -721,8 +767,8 @@ final class TaskModalTextView: NSTextView {
             pasteModal(after: after, count: explicitCount ?? recordedCount)
         case .join(let recordedCount):
             joinLines(count: explicitCount ?? recordedCount)
-        case .indent(let increase, let recordedCount):
-            indentLines(increase: increase, count: explicitCount ?? recordedCount)
+        case .indent(let increase, let recordedCount, let levels):
+            indentLines(increase: increase, count: explicitCount ?? recordedCount, levels: levels)
         }
     }
 
@@ -757,7 +803,7 @@ final class TaskModalTextView: NSTextView {
         return spaces
     }
 
-    private func indentLines(increase: Bool, count: Int) {
+    private func indentLines(increase: Bool, count: Int, levels: Int = 1) {
         let source = string as NSString
         let point = min(selectedRange().location, source.length)
         let lines = TaskEditorText.lines(source, at: point, count: count)
@@ -774,12 +820,17 @@ final class TaskModalTextView: NSTextView {
             let content = source.substring(with: contentRange)
             let terminator = source.substring(with: terminatorRange)
             if increase {
-                let shouldIndent = !content.isEmpty || count == 1
-                pieces.append((shouldIndent ? TaskEditorText.indentUnit : "") + content + terminator)
+                let shouldIndent = mode.isVisual || !content.isEmpty || count == 1
+                let indent = shouldIndent ? String(repeating: TaskEditorText.indentUnit, count: levels) : ""
+                pieces.append(indent + content + terminator)
             } else {
-                let remove = leadingIndentRemovalCount(source, lineStart: row.range.location, contentEnd: row.contentEnd)
-                let trimmed = source.substring(with: NSRange(location: row.range.location + remove,
-                                                             length: row.contentEnd - (row.range.location + remove)))
+                var start = row.range.location
+                for _ in 0..<levels {
+                    let remove = leadingIndentRemovalCount(source, lineStart: start, contentEnd: row.contentEnd)
+                    if remove == 0 { break }
+                    start += remove
+                }
+                let trimmed = source.substring(with: NSRange(location: start, length: row.contentEnd - start))
                 pieces.append(trimmed + terminator)
             }
             lineCount += 1
@@ -790,6 +841,12 @@ final class TaskModalTextView: NSTextView {
         }
 
         let replacement = pieces.joined()
+        if mode.isVisual {
+            let start = mode == .visualLine ? blockStart : point
+            let newStart = min(start, blockStart + replacement.utf16.count)
+            applyVisualEdit(lines.range, replacement, anchor: newStart, head: newStart)
+            return
+        }
         if replacement != source.substring(with: lines.range) {
             replace(lines.range, with: replacement)
         }
@@ -803,6 +860,208 @@ final class TaskModalTextView: NSTextView {
             ? firstNonWS
             : TaskEditorText.lastCharacter(updated, at: firstRow.range.location)
         setSelectedRange(NSRange(location: target, length: 0))
+    }
+
+    private func motionTarget(_ key: String, from point: Int, count: Int) -> Int {
+        let source = string as NSString
+        switch key {
+        case "0": return TaskEditorText.line(source, at: point).range.location
+        case "$": return TaskEditorText.lastCharacter(source, at: point)
+        case "gg": return 0
+        case "G":
+            var last = TaskEditorText.line(source, at: source.length)
+            if last.range.length == 0, last.range.location > 0 {
+                last = TaskEditorText.line(source, at: last.range.location - 1)
+            }
+            return TaskEditorText.lastCharacter(source, at: last.range.location)
+        default:
+            var destination = point
+            for _ in 0..<count {
+                switch key {
+                case "h", "l": destination = TaskEditorText.horizontal(source, at: destination, forward: key == "l")
+                case "w", "W": destination = TaskEditorText.nextWord(source, at: destination, underscore: key == "w")
+                case "b", "B": destination = TaskEditorText.previousWord(source, at: destination, underscore: key == "b")
+                default: return point
+                }
+            }
+            return destination
+        }
+    }
+
+    private func updateVisualSelection() {
+        let source = string as NSString
+        let first = min(visualAnchor, visualHead)
+        let last = max(visualAnchor, visualHead)
+        let start: Int
+        let end: Int
+        if mode == .visualLine {
+            start = TaskEditorText.line(source, at: first).range.location
+            end = NSMaxRange(TaskEditorText.line(source, at: last).range)
+        } else {
+            start = first
+            end = last < source.length ? NSMaxRange(source.rangeOfComposedCharacterSequence(at: last)) : source.length
+        }
+        setSelectedRange(NSRange(location: start, length: end - start))
+        scrollRangeToVisible(NSRange(location: visualHead, length: 0))
+    }
+
+    private func moveVisual(_ key: String, count: Int) {
+        if key == "j" || key == "k" {
+            // A wrapped paragraph is one logical line. Retain the desired column across short lines.
+            let source = string as NSString
+            let starts = textGrid.lineStarts
+            let current = textGrid.lineIndex(at: visualHead)
+            let column = visualColumn ?? source.substring(with: NSRange(location: starts[current],
+                                                                        length: visualHead - starts[current])).count
+            visualColumn = column
+            let row = min(starts.count - 1, max(0, current + (key == "j" ? count : -count)))
+            visualHead = starts[row]
+            let last = TaskEditorText.lastCharacter(source, at: visualHead)
+            for _ in 0..<column {
+                if visualHead >= last { break }
+                visualHead = NSMaxRange(source.rangeOfComposedCharacterSequence(at: visualHead))
+            }
+        } else {
+            visualColumn = nil
+            visualHead = motionTarget(key, from: visualHead, count: count)
+        }
+        updateVisualSelection()
+    }
+
+    private func endVisualKeepingSelection() {
+        let selection = selectedRange()
+        setMode(.normal)
+        setSelectedRange(selection)
+    }
+
+    // A visual edit is one undo step. Restore both endpoints after TextKit rebuilds the grid.
+    private func applyVisualEdit(_ range: NSRange, _ text: String, anchor: Int, head: Int) {
+        editingVisualSelection = true
+        defer { editingVisualSelection = false }
+        if (string as NSString).substring(with: range) != text { replace(range, with: text) }
+        let source = string as NSString
+        func endpoint(_ offset: Int) -> Int {
+            guard offset < source.length else { return source.length }
+            return source.rangeOfComposedCharacterSequence(at: offset).location
+        }
+        visualAnchor = endpoint(anchor)
+        visualHead = endpoint(head)
+        visualColumn = nil
+        updateVisualSelection()
+    }
+
+    // Like cc, replacing logical lines keeps the separator before the following line.
+    var selectionForReplacement: NSRange {
+        let range = selectedRange()
+        guard mode == .visualLine else { return range }
+        let last = TaskEditorText.line(string as NSString, at: max(visualAnchor, visualHead))
+        return NSRange(location: range.location, length: last.contentEnd - range.location)
+    }
+
+    private func applyVisualOperator(_ key: String, count: Int) {
+        let selection = selectedRange()
+        let contentRange = selectionForReplacement
+        let linewise = mode == .visualLine
+        let lines = abs(textGrid.lineIndex(at: visualHead) - textGrid.lineIndex(at: visualAnchor)) + 1
+        if key == ">" || key == "<" {
+            indentLines(increase: key == ">", count: lines, levels: count)
+            lastEdit = .indent(increase: key == ">", count: lines, levels: count)
+            return
+        }
+        setMode(.normal)
+        setSelectedRange(NSRange(location: selection.location, length: 0))
+        switch key {
+        case "p", "P":
+            guard let content = NSPasteboard.general.string(forType: .string), !content.isEmpty else { return }
+            let replacement = String(repeating: content, count: count)
+            replace(replacement.last?.isNewline == true ? selection : contentRange, with: replacement)
+            if linewise { setSelectedRange(NSRange(location: selection.location, length: 0)) }
+            else { stepBackWithinLine() }
+        default:
+            let length = linewise ? lines : (string as NSString).substring(with: selection).count
+            executeOperator(key == "x" ? "d" : key, motion: linewise ? .line : .selection,
+                            count: length, selection: selection)
+        }
+        scrollRangeToVisible(selectedRange())
+    }
+
+    private func handleVisualKey(_ event: NSEvent) {
+        let key = event.charactersIgnoringModifiers ?? ""
+        let modifiers = event.modifierFlags.intersection([.option, .control, .command])
+        if awaitingVisualTarget {
+            let till = pending == "t"
+            let count = pendingCount
+            cancelPendingCommand()
+            guard modifiers.isEmpty, key.count == 1 else { return }
+            let source = string as NSString
+            let end = lineEnd(visualHead)
+            var target = visualHead
+            for _ in 0..<count {
+                guard target < end else { return }
+                let start = NSMaxRange(source.rangeOfComposedCharacterSequence(at: target))
+                let match = source.range(of: key, range: NSRange(location: start, length: end - start))
+                guard match.location != NSNotFound else { return }
+                target = source.rangeOfComposedCharacterSequence(at: match.location).location
+            }
+            visualHead = till ? source.rangeOfComposedCharacterSequence(at: target - 1).location : target
+            visualColumn = nil
+            updateVisualSelection()
+            return
+        }
+        if modifiers == .control, key == "/" || event.keyCode == 44 {
+            cancelPendingCommand()
+            if let edit = TaskVisualEdit.toggleComments(in: string, anchor: visualAnchor, head: visualHead) {
+                applyVisualEdit(edit.range, edit.text, anchor: edit.anchor, head: edit.head)
+            }
+            return
+        }
+        if modifiers == .option, key == "u" || key == "l" {
+            cancelPendingCommand()
+            let range = selectionForReplacement
+            let original = (string as NSString).substring(with: range)
+            let replacement = (key == "u" ? original.uppercased() : original.lowercased()) as NSString
+            let first = range.location
+            let last = first + (replacement.length == 0 ? 0 : replacement.rangeOfComposedCharacterSequence(at: replacement.length - 1).location)
+            let forward = visualHead >= visualAnchor
+            applyVisualEdit(range, replacement as String, anchor: forward ? first : last, head: forward ? last : first)
+            return
+        }
+        guard modifiers.isEmpty else { return }
+        if key.count == 1, key.first?.isASCII == true, key.first?.isNumber == true,
+           key != "0" || !countText.isEmpty {
+            countText = String((countText + key).prefix(3))
+            return
+        }
+        let count = pending.isEmpty ? max(1, Int(countText) ?? 1) : pendingCount
+        let prefix = pending
+        cancelPendingCommand()
+        if !prefix.isEmpty {
+            guard key == prefix else { return }
+            switch key {
+            case "g": moveVisual("gg", count: 1)
+            case " ": onDictation?()
+            case ">", "<": applyVisualOperator(key, count: count)
+            default: break
+            }
+            return
+        }
+        switch key {
+        case "v", "V":
+            guard !event.isARepeat else { return }
+            let next: TaskEditorMode = key == "v" ? .visual : .visualLine
+            setMode(mode == next ? .normal : next)
+        case "o":
+            swap(&visualAnchor, &visualHead)
+            visualColumn = nil
+            updateVisualSelection()
+        case "h", "j", "k", "l", "w", "W", "b", "B", "0", "$", "G":
+            moveVisual(key, count: count)
+        case "g", ">", "<", " ", "f", "t":
+            if !event.isARepeat { pending = key; pendingCount = count }
+        case "y", "d", "x", "c", "p", "P":
+            applyVisualOperator(key, count: count)
+        default: break
+        }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -823,6 +1082,7 @@ final class TaskModalTextView: NSTextView {
             cancelPendingCommand()
             onDictation?(); return
         }
+        if mode.isVisual { handleVisualKey(event); return }
         if mode == .insert || hasMarkedText() {
             if mode == .insert, !hasMarkedText() {
                 if [36, 76].contains(event.keyCode) {
@@ -908,6 +1168,10 @@ final class TaskModalTextView: NSTextView {
             return
         }
         switch key {
+        case "v", "V":
+            setMode(key == "v" ? .visual : .visualLine)
+            if count > 1 { moveVisual(key == "v" ? "l" : "j", count: count - 1) }
+            return
         case Self.leaderKey where !event.isARepeat && !event.modifierFlags.contains(.shift):
             pending = Self.leaderKey
         case "i":
@@ -933,22 +1197,11 @@ final class TaskModalTextView: NSTextView {
             for _ in 0..<count { moveDown(nil); clampNormalCursor() }
         case "k", "\u{f700}":
             for _ in 0..<count { moveUp(nil); clampNormalCursor() }
-        case "w", "W", "b", "B":
-            var destination = point
-            for _ in 0..<count {
-                destination = key.lowercased() == "w"
-                    ? TaskEditorText.nextWord(source, at: destination, underscore: key == "w")
-                    : TaskEditorText.previousWord(source, at: destination, underscore: key == "b")
-            }
-            setSelectedRange(NSRange(location: destination, length: 0))
-        case "0": setSelectedRange(NSRange(location: TaskEditorText.line(source, at: point).range.location, length: 0))
-        case "$": setSelectedRange(NSRange(location: TaskEditorText.lastCharacter(source, at: point), length: 0))
+        case "w", "W", "b", "B", "0", "$", "G":
+            let target = motionTarget(key, from: point, count: count)
+            setSelectedRange(NSRange(location: target, length: 0))
         case "g": pending = "g"
         case "z" where isContinuousSpellCheckingEnabled: pending = "z"
-        case "G":
-            var last = TaskEditorText.line(source, at: source.length)
-            if last.range.length == 0, last.range.location > 0 { last = TaskEditorText.line(source, at: last.range.location - 1) }
-            setSelectedRange(NSRange(location: TaskEditorText.lastCharacter(source, at: last.range.location), length: 0))
         case "d", "c", "y", ">", "<": pending = key; pendingCount = count; countText = ""
         case "D": executeOperator("d", motion: .lineEnd, count: 1)
         case "C": executeOperator("c", motion: .lineEnd, count: 1)
@@ -980,7 +1233,7 @@ final class TaskModalTextView: NSTextView {
     private func handleReflow(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard flags == .option, event.charactersIgnoringModifiers?.lowercased() == "q",
-              isEditable, mode != .dictation, !hasMarkedText() else { return false }
+              isEditable, mode != .dictation, !mode.isVisual, !hasMarkedText() else { return false }
         cancelPendingCommand()
         let cursor = selectedRange().location
         let rulers = TaskParagraphReflow.rulers
@@ -1086,6 +1339,38 @@ final class TaskModalTextView: NSTextView {
             default: return false
             }
         }
+        if flags == .shift && (123...126).contains(code) && !mode.isVisual {
+            setMode(.visual)
+        }
+        if mode.isVisual {
+            let count = max(1, Int(countText) ?? 1)
+            cancelPendingCommand()
+            if mode == .visualLine, flags == .control || flags == .option, code == 125 || code == 126 {
+                if let edit = TaskVisualEdit.moveLines(in: string as NSString, anchor: visualAnchor,
+                                                      head: visualHead, down: code == 125) {
+                    applyVisualEdit(edit.range, edit.text, anchor: edit.anchor, head: edit.head)
+                }
+                return true
+            }
+            switch motion {
+            case .left: moveVisual("h", count: count)
+            case .right: moveVisual("l", count: count)
+            case .up: moveVisual("k", count: count)
+            case .down: moveVisual("j", count: count)
+            case .lineStart: moveVisual("0", count: count)
+            case .lineEnd: moveVisual("$", count: count)
+            case .documentStart: moveVisual("gg", count: count)
+            case .documentEnd: moveVisual("G", count: count)
+            default:
+                setSelectedRange(NSRange(location: visualHead, length: 0))
+                for _ in 0..<count { doCommand(by: motion.commands.move) }
+                clampNormalCursor()
+                visualHead = selectedRange().location
+                visualColumn = nil
+                updateVisualSelection()
+            }
+            return true
+        }
         if mode == .normal, flags.isEmpty, pending == "c", motion == .left || motion == .right {
             let count = pendingCount * max(1, Int(countText) ?? 1)
             cancelPendingCommand()
@@ -1158,6 +1443,9 @@ final class TaskModalTextView: NSTextView {
     private func handleCommand(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.contains(.command) else { return false }
         if hasPendingLeader { cancelPendingCommand() }
+        if mode.isVisual, let key = event.charactersIgnoringModifiers?.lowercased(), ["a", "f", "v", "x"].contains(key) {
+            endVisualKeepingSelection()
+        }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "s": onSave?()
         case "a": selectAll(nil)
