@@ -182,6 +182,7 @@ final class ModelDownloadManager: ObservableObject {
     private let baseModels: [SpeechModel]
     let directory: URL
     private var work: Task<Void, Never>?
+    private var restartForSelection = false
     var onPresent: (() -> Void)?
 
     init(models: [SpeechModel] = SpeechModel.all, directory: URL = SpeechRuntime.models) {
@@ -192,7 +193,7 @@ final class ModelDownloadManager: ObservableObject {
     }
 
     func configureDictation(_ engine: DictationEngine) {
-        let next = baseModels + (engine == .qwen ? SpeechModel.qwenASR : [])
+        let next = baseModels + engine.optionalModels
         guard next.map(\.id) != models.map(\.id) else { return }
         models = next
         refresh()
@@ -200,7 +201,11 @@ final class ModelDownloadManager: ObservableObject {
         wasCancelled = false
         if running {
             totalBytes = completedBytes + models.filter { !installed.contains($0.id) }.reduce(0) { $0 + $1.bytes }
-            if let currentID, !models.contains(where: { $0.id == currentID }) { cancel() }
+            if let currentID, !models.contains(where: { $0.id == currentID }) {
+                // Cancel the obsolete recognizer, then resume with the newly selected files.
+                restartForSelection = true
+                work?.cancel()
+            }
         } else {
             totalBytes = 0
         }
@@ -279,7 +284,7 @@ final class ModelDownloadManager: ObservableObject {
                     currentBytes = 0
                 }
             } catch {
-                if self.ready { self.wasCancelled = false }
+                if self.ready || restartForSelection { self.wasCancelled = false }
                 else if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                     wasCancelled = true
                 } else {
@@ -292,8 +297,15 @@ final class ModelDownloadManager: ObservableObject {
             running = false
             work = nil
             refresh()
+            if restartForSelection {
+                restartForSelection = false
+                start()
+            }
         }
     }
 
-    func cancel() { work?.cancel() }
+    func cancel() {
+        restartForSelection = false
+        work?.cancel()
+    }
 }

@@ -273,7 +273,7 @@ final class TranscriberService {
         reportStatus("Starting \(engine.name)...")
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard engine == .qwen || self.ensureWhisperServerStarted(generation: startGeneration) else {
+            guard engine.isQwen || self.ensureWhisperServerStarted(generation: startGeneration) else {
                 Logger.warn("Whisper startup did not complete for generation \(startGeneration)")
                 return
             }
@@ -303,7 +303,7 @@ final class TranscriberService {
         taskLock.unlock()
 
         sampleQueue?.close()
-        let drain = finish && engine == .qwen
+        let drain = finish && engine.isQwen
         if !drain { workerThread?.cancel() }
         let deadline = Date().addingTimeInterval(drain ? 6 : 0.5)
         while workerThread?.isExecuting == true && Date() < deadline {
@@ -489,7 +489,7 @@ final class TranscriberService {
     private func transcribeLoop(queue: SampleQueue, timestamp: String, sampleRate: Int, record: Bool = true, receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) {
         let recorder = (skipWhisper || !record) ? nil : SessionRecorder(directory: recordingDirectory(), timestamp: timestamp, sampleRate: sampleRate)
         defer { recorder?.close() }
-        let stream = engine == .qwen && !skipWhisper ? QwenStream() : nil
+        let stream = engine.isQwen && !skipWhisper ? QwenStream() : nil
         defer {
             if stream != nil && !Thread.current.isCancelled {
                 _ = try? QwenWorker.shared.request("reset")
@@ -498,7 +498,7 @@ final class TranscriberService {
         do {
             if stream != nil {
                 guard sampleRate == Self.defaultSampleRate else { throw QwenWorker.Failure() }
-                try QwenWorker.shared.start()
+                try QwenWorker.shared.start(engine: engine)
             }
             try consumeAudio(queue: queue, sampleRate: sampleRate, recorder: recorder, stream: stream, receiver: receiver)
         } catch {

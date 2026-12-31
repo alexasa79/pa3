@@ -83,7 +83,7 @@ PA3.app includes only the Qwen worker script. `make qwen-setup` installs its dep
 
 ### Dictation model
 
-In **Settings → General → Dictation model**, choose **Whisper** (default) or **Qwen3-ASR 0.6B · 8-bit**, then Save. The choice applies to the next dictation in PA3, Tasks and Notes. Qwen downloads the recognizer and word aligner once (about 2.3 GB combined). Switching back keeps the files. Use Whisper for Hebrew. Narration and highlighting keep their own models.
+In **Settings → General → Dictation model**, choose **Whisper** (default), **Qwen3-ASR 0.6B · 8-bit** or **Qwen3-ASR 1.7B · 8-bit**, then Save. Each Mac remembers its choice for the next dictation in PA3, Tasks and Notes. The first Qwen download includes the recognizer and word aligner (about 2.3 GB for 0.6B or 3.7 GB for 1.7B). Adding the other size reuses the aligner. Both recognizers stay on disk so you can switch back. Use Whisper for Hebrew. Narration and highlighting keep their own models.
 
 Qwen receives new microphone frames through the MLX streaming API. It can revise recent text and reuse earlier audio features. PA3 retains provisional audio until it verifies a sentence and a pause. After a cut or a vocabulary edit it seeds a new stream with the remaining audio. The context duration is the earliest point a cut can happen. A long unfinished sentence can keep growing.
 
@@ -132,13 +132,13 @@ Every dictation session is recorded in full to `~/.cache/pa3/rec` (or `$XDG_CACH
 PA3_INSTALL_DIR=$(pwd) .build/debug/pa3 --replay ~/.cache/pa3/rec/2026-09-06T10-00-00.wav --speed 4
 ```
 
-For Qwen replay, run `make app` first and add `--engine qwen`. Add `--reference file.txt` to compare against known text. Without it, Whisper replay compares against a one-shot transcription of the whole clip when it is under 30 seconds. `--speed 1` paces the audio like a live session, which changes how much audio each Whisper round sees.
+For Qwen replay, run `make app` first and add `--engine qwen` for 0.6B or `--engine qwen-1.7b` for 1.7B. Add `--reference file.txt` to compare against known text. Without it, Whisper replay compares against a one-shot transcription of the whole clip when it is under 30 seconds. `--speed 1` paces the audio like a live session, which changes how much audio each Whisper round sees.
 
 `--context-seconds N` sets the minimum window duration before sentence trimming becomes eligible (5–28 seconds; default 28). Unfinished sentences may extend beyond this threshold.
 
 ## Dictionaries
 
-Open **Dictionaries…** from PA3’s menu-bar menu without starting dictation. The **Transcription** tab edits the local spelling hints for both engines. Whisper receives a comma-separated glossary and Qwen uses the same terms as stream context. These are hints, so recognition can still vary. The dictation toolbar’s Dictionary button and `D` open this tab. The **Narration** tab stores written-text → spoken-pronunciation entries shared by selected-text narration, HTTP narration, and the extension. Use **Add entry**, edit either field, **Preview** to listen without saving, and **Save** to persist changes. **Stop preview** stops narration. Transcription vocabulary and narration pronunciations are stored separately.
+Open **Dictionaries…** from PA3’s menu-bar menu without starting dictation. The **Transcription** tab edits the local spelling hints for all three models. Whisper receives a comma-separated glossary and Qwen uses the same terms as stream context. These are hints, so recognition can still vary. The dictation toolbar’s Dictionary button and `D` open this tab. The **Narration** tab stores written-text → spoken-pronunciation entries shared by selected-text narration, HTTP narration, and the extension. Use **Add entry**, edit either field, **Preview** to listen without saving, and **Save** to persist changes. **Stop preview** stops narration. Transcription vocabulary and narration pronunciations are stored separately.
 
 Narration matching ignores case, matches whole words or phrases, prefers longer phrases, and does not recursively substitute replacements. Dictionary substitutions run before filename, identifier, and comparison-symbol pronunciation. Request-specific `pronunciations` override saved entries with the same written text; previews do not alter the saved dictionary. Up to 100 entries are stored in `~/Library/Application Support/PA3/narration-dictionary.json`.
 

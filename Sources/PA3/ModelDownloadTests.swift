@@ -147,6 +147,15 @@ func runModelDownloadTests() async -> Int32 {
                     "Qwen requires both model directories and tokenizers")
         try require(manager.ensure(DictationEngine.whisper.modelIDs) && !manager.running,
                     "Missing Qwen blocks installed Whisper")
+        manager.configureDictation(.qwen17)
+        let largeIDs = DictationEngine.qwen17.modelIDs
+        try require(largeIDs.count == 10 && ids.intersection(largeIDs) == Set(QwenModel.aligner.files.map(\.id)),
+                    "Both recognizers must share only the word timing files")
+        try require(Set(manager.models.map(\.id)) == Set(models.map(\.id)).union(largeIDs) && !manager.ready,
+                    "Selecting 1.7B should not require the 0.6B recognizer")
+        manager.configureDictation(.qwen)
+        try require(Set(manager.models.map(\.id)) == Set(models.map(\.id)).union(ids),
+                    "Switching back should remove 1.7B from the download queue")
         manager.configureDictation(.whisper)
         try require(manager.ready && !manager.running && manager.models.count == models.count,
                     "Returning to Whisper still requires Qwen downloads")

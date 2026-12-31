@@ -25,7 +25,11 @@ final class QwenWorker: @unchecked Sendable {
         let input = Pipe()
         let output = Pipe()
 
-        init() throws {
+        let engine: DictationEngine
+
+        init(engine: DictationEngine) throws {
+            guard let recognizer = engine.recognizer else { throw Failure() }
+            self.engine = engine
             guard QwenWorker.isConfigured else {
                 Logger.error("Qwen Python environment unavailable. Run make qwen-setup on this Mac.")
                 throw Failure()
@@ -34,7 +38,9 @@ final class QwenWorker: @unchecked Sendable {
                 ? appResourceDirectory().appendingPathComponent("qwen_asr.py")
                 : URL(fileURLWithPath: "Resources/Dictation/qwen_asr.py")
             process.executableURL = QwenWorker.python
-            process.arguments = ["-I", "-B", "-u", script.path] + [SpeechRuntime.models.appendingPathComponent("qwen3-asr").path]
+            process.arguments = ["-I", "-B", "-u", script.path] + [recognizer.folder, QwenModel.aligner.folder].map {
+                SpeechRuntime.models.appendingPathComponent($0).path
+            }
             process.standardInput = input
             process.standardOutput = output
             _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -73,14 +79,18 @@ final class QwenWorker: @unchecked Sendable {
     private let lock = NSLock()
     private var child: Child?
 
-    func start() throws {
+    func start(engine: DictationEngine) throws {
         try lock.withLock {
-            if child?.process.isRunning == true { return }
-            let next = try Child()
+            if let child, child.process.isRunning {
+                if child.engine == engine { return }
+                child.process.terminate()
+            }
+            child = nil
+            let next = try Child(engine: engine)
             do {
                 _ = try next.bounded { try next.reply() }
                 child = next
-                Logger.info("Qwen3-ASR ready pid=\(next.process.processIdentifier)")
+                Logger.info("Qwen3-ASR ready engine=\(engine.rawValue) pid=\(next.process.processIdentifier)")
             } catch {
                 if next.process.isRunning { next.process.terminate() }
                 throw error

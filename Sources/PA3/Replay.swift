@@ -3,7 +3,7 @@ import Foundation
 
 /// Offline replay: pushes a recording through the live transcription worker and checks the result.
 ///
-///   pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen]
+///   pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen|qwen-1.7b]
 ///   pa3 --replay-test [dir]        replays every dir/*.wav that has a matching .txt reference
 enum Replay {
     struct Outcome {
@@ -30,7 +30,7 @@ enum Replay {
         print("replay log: \(log.path)")
         defer { Logger.close() }
         guard let engine = DictationEngine(rawValue: value(after: "--engine", in: arguments) ?? "whisper") else {
-            print("Use --engine whisper or --engine qwen")
+            print("Use --engine whisper, qwen or qwen-1.7b")
             return 2
         }
         let speed = value(after: "--speed", in: arguments).flatMap(Double.init) ?? 4
@@ -54,7 +54,7 @@ enum Replay {
             return runDirectory(dir, speed: speed, maxWER: maxWER, engine: engine)
         }
         guard let path = value(after: "--replay", in: arguments) else {
-            print("usage: pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen]")
+            print("usage: pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen|qwen-1.7b]")
             return 2
         }
         let wav = URL(fileURLWithPath: path)

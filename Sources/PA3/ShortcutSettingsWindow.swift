@@ -114,7 +114,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         engineRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         stack.setCustomSpacing(4, after: engineRow)
         let engineHelp = NSTextField(wrappingLabelWithString:
-            "Both use your Transcription dictionary. Qwen3 streams locally and downloads 2.3 GB once. Use Whisper for Hebrew.")
+            "All use your Transcription dictionary. Qwen downloads 2.3 GB (0.6B) or 3.7 GB (1.7B) including shared word timing. Use Whisper for Hebrew.")
         engineHelp.textColor = .secondaryLabelColor
         stack.addArrangedSubview(engineHelp)
         engineHelp.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true

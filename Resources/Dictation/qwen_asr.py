@@ -3,7 +3,6 @@ import json
 import os
 import struct
 import sys
-from pathlib import Path
 
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -63,8 +62,8 @@ def main():
     sys.stdout = sys.stderr
     import numpy as np
     from mlx_qwen3_asr import Session, ForcedAligner
-    root = Path(sys.argv[1])
-    stream = Stream(Session(str(root / "recognizer")), ForcedAligner(str(root / "aligner")))
+    recognizer, aligner = sys.argv[1:]
+    stream = Stream(Session(recognizer), ForcedAligner(aligner))
     send(out, {})
     source = sys.stdin.buffer
     while header := source.readline():

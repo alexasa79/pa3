@@ -216,7 +216,7 @@ final class DictationController: ObservableObject {
     /// Complete the last partial chunk before using the transcript. A discard
     /// or session change during the drain cancels the pending command.
     private func finishQwenBeforeEditing(_ action: @escaping @MainActor (DictationController) -> Void) -> Bool {
-        guard transcriber.engine == .qwen, dictating || runningStop else { return false }
+        guard transcriber.engine.isQwen, dictating || runningStop else { return false }
         guard !documentFinishing else { return true }
         documentFinishing = true
         let generation = transcriptionGeneration

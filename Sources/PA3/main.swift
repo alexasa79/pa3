@@ -97,7 +97,13 @@ if CommandLine.arguments.contains("--narration-recovery-test") {
 
 if CommandLine.arguments.contains("--setup-qwen-asr") {
     Task { @MainActor in
-        let manager = ModelDownloadManager(models: SpeechModel.qwenASR)
+        let args = CommandLine.arguments
+        let raw = args.firstIndex(of: "--engine").map { args.dropFirst($0 + 1).first ?? "" } ?? "qwen"
+        guard let engine = DictationEngine(rawValue: raw), engine.isQwen else {
+            print("Use --engine qwen or --engine qwen-1.7b")
+            exit(2)
+        }
+        let manager = ModelDownloadManager(models: engine.optionalModels)
         manager.start()
         while manager.running { try? await Task.sleep(for: .milliseconds(250)) }
         print(manager.status)
