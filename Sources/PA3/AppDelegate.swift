@@ -74,8 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onOpenDictionaries = { [weak self] in self?.openDictionaries(tab: 0) }
         narration.pronunciationDictionary = { [weak self] in try self?.narrationDictionary.pronunciations() ?? [:] }
+        downloads.configureDictation(.selected())
         downloads.onPresent = { [weak self] in self?.showModelDownloads() }
-        controller.prepareModels = { [weak self] in self?.downloads.ensure(["whisper"]) ?? false }
+        controller.prepareModels = { [weak self] in self?.prepareDictation() ?? false }
         narration.prepareModels = { [weak self] in self?.downloads.ensure(TTSWorker.modelIDs) ?? false }
         narration.modelDownloadHealth = { [weak self] in self?.downloads.health ?? [:] }
         narration.isDictationBusy = { [weak self] in self?.dictationIsBusy ?? false }
@@ -129,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowFocusRestorer?.stop()
         cancelNarration()
         downloads.cancel()
+        QwenWorker.shared.stop()
         narration.shutdown()
         PaddleOCR.shared.stop()
         if let workspaceObserver {
@@ -178,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.orderOut(nil)
         if taskWindow == nil {
             let taskDictation = DictationController(transcriber: TranscriberService())
-            taskDictation.prepareModels = { [weak self] in self?.downloads.ensure(["whisper"]) ?? false }
+            taskDictation.prepareModels = { [weak self] in self?.prepareDictation() ?? false }
             taskDictation.onDictationWillStart = { [weak self] in self?.cancelNarration() }
             taskDictation.onOpenDictionaries = { [weak self] in self?.openDictionaries(tab: 0) }
             taskDictation.canAcquireMicrophone = { [weak self] in
@@ -203,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.orderOut(nil)
         if notesWindow == nil {
             let noteDictation = DictationController(transcriber: TranscriberService())
-            noteDictation.prepareModels = { [weak self] in self?.downloads.ensure(["whisper"]) ?? false }
+            noteDictation.prepareModels = { [weak self] in self?.prepareDictation() ?? false }
             noteDictation.onDictationWillStart = { [weak self] in self?.cancelNarration() }
             noteDictation.onOpenDictionaries = { [weak self] in self?.openDictionaries(tab: 0) }
             noteDictation.canAcquireMicrophone = { [weak self] in
@@ -362,6 +364,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.taskWindow?.model.dictation.globalShortcuts = self.shortcuts.configuration
                 self.notesWindow?.model.dictation.globalShortcuts = self.shortcuts.configuration
                 self.updateShortcutMenuTitles()
+                let engine = DictationEngine.selected()
+                self.downloads.configureDictation(engine)
+                if engine == .whisper && !self.dictationIsBusy { QwenWorker.shared.stop() }
+                _ = self.downloads.ensure(engine.modelIDs)
             }
             shortcutSettings = settings
             settings.showWindow(nil)
@@ -548,6 +554,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quit()
     }
 
+    private func prepareDictation() -> Bool {
+        let engine = DictationEngine.selected()
+        guard engine == .whisper || QwenWorker.isConfigured else {
+            let alert = NSAlert()
+            alert.messageText = "Qwen dictation needs Python on this Mac"
+            alert.informativeText = "Run make qwen-setup from the PA3 checkout in Terminal. It will use an installed Python or ask you to install one if needed. You can also choose Whisper in Settings."
+            alert.runModal()
+            return false
+        }
+        return downloads.ensure(engine.modelIDs)
+    }
+
     private func showWindow() {
         if taskWindow?.model.editorMode == .dictation || notesWindow?.model.editorMode == .dictation {
             Task { [weak self] in
@@ -558,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         Logger.info("showWindow requested for dictation")
-        guard downloads.ensure(["whisper"]) else { return }
+        guard prepareDictation() else { return }
         let frontmost = NSWorkspace.shared.frontmostApplication
         if frontmost?.processIdentifier != NSRunningApplication.current.processIdentifier {
             previousApp = frontmost

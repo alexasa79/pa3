@@ -104,10 +104,16 @@ func runGlobalShortcutsTests() -> [String] {
     let settings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let controls = buttons(in: settings.window!.contentView!)
     func findControl<T: NSControl>(_ type: T.Type, in view: NSView) -> T? {
-        if let control = view as? T, control.accessibilityLabel() == "Narration speed" { return control }
+        if let control = view as? T, control.accessibilityLabel() == (type == NSPopUpButton.self ? "Dictation model" : "Narration speed") { return control }
         return view.subviews.lazy.compactMap { findControl(type, in: $0) }.first
     }
     let content = settings.window!.contentView!
+    guard let popup = findControl(NSPopUpButton.self, in: content) else {
+        return failures + ["missing dictation model choice"]
+    }
+    check(popup.title == DictationEngine.whisper.title, "existing installs keep Whisper")
+    popup.selectItem(withTitle: DictationEngine.qwen.title)
+    check(DictationEngine.selected(in: preferences) == .whisper, "model choice remains a draft")
     guard let speed = findControl(NSTextField.self, in: content),
           let stepper = findControl(NSStepper.self, in: content) else {
         return failures + ["missing narration speed field or stepper"]
@@ -174,21 +180,27 @@ func runGlobalShortcutsTests() -> [String] {
     let saved = manager.configuration
     let cancelSettings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
     let cancelControls = buttons(in: cancelSettings.window!.contentView!)
+    let reopenedModel = findControl(NSPopUpButton.self, in: cancelSettings.window!.contentView!)
+    check(reopenedModel?.title == DictationEngine.qwen.title, "Qwen survives reopening Settings")
+    reopenedModel?.selectItem(withTitle: DictationEngine.whisper.title)
     let reopenedSpeed = findControl(NSTextField.self, in: cancelSettings.window!.contentView!)
     check(reopenedSpeed?.stringValue == "1.37", "saved narration speed survives reopening settings")
     reopenedSpeed?.stringValue = "2.0"
     cancelControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
     storageField(in: cancelSettings.window!.contentView!)?.stringValue = storageFolder.path
     cancelControls.first { $0.title == "Cancel" }!.performClick(nil)
+    check(DictationEngine.selected(in: preferences) == .qwen, "Cancel preserves Qwen")
     check(NarrationSpeed.percent(in: preferences) == 137, "Cancel discards narration speed changes")
     check(WorkspaceStorage.directory(preferences: preferences) == WorkspaceStorage.defaultDirectory(),
           "Cancel discards the folder change")
     check(manager.configuration == saved && saves == 1, "Cancel discards restored defaults")
     let defaultsSettings = ShortcutSettingsWindowController(shortcuts: manager, preferences: preferences) { saves += 1 }
+    findControl(NSPopUpButton.self, in: defaultsSettings.window!.contentView!)?.selectItem(withTitle: DictationEngine.whisper.title)
     let defaultsControls = buttons(in: defaultsSettings.window!.contentView!)
     defaultsControls.first { $0.title == "Restore shortcut defaults" }!.performClick(nil)
     storageField(in: defaultsSettings.window!.contentView!)?.stringValue = storageFolder.path
     defaultsControls.first { $0.title == "Save" }!.performClick(nil)
+    check(DictationEngine.selected(in: preferences) == .whisper, "switch back to Whisper")
     check(NarrationSpeed.percent(in: preferences) == 137, "restoring shortcuts preserves narration speed")
     check(WorkspaceStorage.directory(preferences: preferences).path == storageFolder.path,
           "Save persists the selected notes and tasks folder")

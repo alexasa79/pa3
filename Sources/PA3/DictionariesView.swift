@@ -15,7 +15,7 @@ struct DictionariesView: View {
                 Text("Narration").tag(1)
             }.pickerStyle(.segmented)
             if editor.tab == 0 {
-                Text("Words and phrases for Whisper to recognize. One per line.")
+                Text("Spelling hints for Whisper and Qwen3. One word or phrase per line.")
                     .foregroundStyle(.secondary)
                 TextEditor(text: $editor.transcription)
                     .font(.system(size: 14, design: .monospaced))

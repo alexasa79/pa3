@@ -8,6 +8,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
     private var draft: GlobalShortcutConfiguration
     private var buttons: [GlobalShortcutAction: NSButton] = [:]
     private let message = NSTextField(wrappingLabelWithString: "")
+    private let enginePopup = NSPopUpButton()
     private let narrationSpeed = NSTextField()
     private let speedStepper = NSStepper()
     private let storagePath = NSTextField()
@@ -19,7 +20,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         self.onSave = onSave
         self.preferences = preferences
         draft = shortcuts.configuration
-        let window = ShortcutRecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 550),
+        let window = ShortcutRecordingWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 626),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "PA3 Settings"
@@ -99,6 +100,24 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         let generalLabel = NSTextField(labelWithString: "General")
         generalLabel.font = headingFont
         stack.addArrangedSubview(generalLabel)
+
+        let engineLabel = NSTextField(labelWithString: "Dictation model")
+        engineLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        enginePopup.setAccessibilityLabel(engineLabel.stringValue)
+        for engine in DictationEngine.allCases {
+            enginePopup.addItem(withTitle: engine.title)
+            enginePopup.lastItem?.representedObject = engine.rawValue
+        }
+        enginePopup.selectItem(withTitle: DictationEngine.selected(in: preferences).title)
+        let engineRow = NSStackView(views: [engineLabel, enginePopup])
+        stack.addArrangedSubview(engineRow)
+        engineRow.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.setCustomSpacing(4, after: engineRow)
+        let engineHelp = NSTextField(wrappingLabelWithString:
+            "Both use your Transcription dictionary. Qwen3 streams locally and downloads 2.3 GB once. Use Whisper for Hebrew.")
+        engineHelp.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(engineHelp)
+        engineHelp.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
         let speedLabel = NSTextField(labelWithString: "Narration speed")
         let speedHelp = NSTextField(labelWithString: "0.5× to 2×. Chrome has its own speed setting.")
@@ -276,6 +295,7 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
         }
         WorkspaceStorage.saveDirectory(directory, preferences: preferences)
         preferences.set(speed, forKey: NarrationSpeed.preferencesKey)
+        preferences.set(enginePopup.selectedItem?.representedObject as? String, forKey: DictationEngine.preference)
         onSave()
         close()
     }

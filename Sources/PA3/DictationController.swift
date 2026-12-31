@@ -56,7 +56,7 @@ final class DictationController: ObservableObject {
     @Published var serviceMessage = ""
     @Published var vocabularyWords: [String] = []
     @Published var vocabularyNotice = ""
-    /// Audio duration limit in seconds. Stored separately from the old sentence preference.
+    /// Minimum context before sentence trimming, in seconds. Stored separately from the old sentence preference.
     @Published private(set) var contextSeconds = Int(SegmentationConfig.default.trimAfterSeconds)
     static let contextSecondsKey = "contextSeconds"
     static let contextSecondsRange = SegmentationConfig.contextSecondsRange
@@ -213,9 +213,27 @@ final class DictationController: ObservableObject {
         transcriber.close()
     }
 
+    /// Complete the last partial chunk before using the transcript. A discard
+    /// or session change during the drain cancels the pending command.
+    private func finishQwenBeforeEditing(_ action: @escaping @MainActor (DictationController) -> Void) -> Bool {
+        guard transcriber.engine == .qwen, dictating || runningStop else { return false }
+        guard !documentFinishing else { return true }
+        documentFinishing = true
+        let generation = transcriptionGeneration
+        stopDictation()
+        Task { @MainActor in
+            while runningStop { try? await Task.sleep(for: .milliseconds(20)) }
+            documentFinishing = false
+            guard transcriptionGeneration == generation, !transcriber.recognitionFailed else { return }
+            action(self)
+        }
+        return true
+    }
+
     func pasteAndHide() {
         if let onFinishEmbeddedSession { onFinishEmbeddedSession(); return }
         resumeAfterShortcuts = false
+        if finishQwenBeforeEditing({ $0.pasteAndHide() }) { return }
         stopDictation()
         transcriptionGeneration += 1
         restoreOutput()
@@ -494,6 +512,7 @@ final class DictationController: ObservableObject {
         if runningStop { return "Finishing transcription…" }
         if spellChecking { return "Checking spelling…" }
         if startingDictation {
+            if serviceMessage == "Starting Qwen3..." { return "Starting Qwen3…" }
             return serviceMessage.hasPrefix("Starting Whisper...") || serviceMessage == "Waiting for Whisper..."
                 ? "Starting Whisper…" : "Starting microphone…"
         }
@@ -501,7 +520,7 @@ final class DictationController: ObservableObject {
     }
 
     var statusDetail: String {
-        if debugMessage.hasPrefix("Starting Whisper...") || debugMessage == "Waiting for Whisper..." {
+        if debugMessage == "Starting Qwen3..." || debugMessage.hasPrefix("Starting Whisper...") || debugMessage == "Waiting for Whisper..." {
             return ""
         }
         switch debugMessage {
@@ -578,13 +597,23 @@ final class DictationController: ObservableObject {
         recordingActive = false
         dictating = true
         duckOutput()
-        serviceMessage = "Starting Whisper..."
+        let engine = DictationEngine.selected(in: preferences)
+        serviceMessage = "Starting \(engine.name)..."
         debugMessage = serviceMessage
         clearSelection()
         transcriptionGeneration += 1
         let generation = transcriptionGeneration
-        transcriber.startTranscribeUpdates { [weak self] value in
-            Task { @MainActor in
+        transcriber.onRecognitionFailure = { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.transcriptionGeneration == generation else { return }
+                self.stopDictation()
+                self.debugMessage = "Qwen3 stopped. Retry or switch to Whisper in Settings."
+            }
+        }
+        transcriber.startTranscribeUpdates(engine: engine) { [weak self] value in
+            // The service delivers updates on the main queue. Apply the final
+            // result before the stop completion already queued behind it.
+            MainActor.assumeIsolated {
                 guard let self, self.transcriptionGeneration == generation else { return }
                 self.handleTranscription(value)
             }
@@ -603,12 +632,12 @@ final class DictationController: ObservableObject {
         debugMessage = "Stopping dictation..."
         let transcriber = transcriber
         DispatchQueue.global(qos: .userInitiated).async {
-            transcriber.stopTranscribe()
+            transcriber.stopTranscribe(finish: true)
             DispatchQueue.main.async {
                 self.runningStop = false
                 self.commitSegment()
                 self.updateDisplay()
-                self.debugMessage = "Dictation stopped"
+                if !transcriber.recognitionFailed { self.debugMessage = "Dictation stopped" }
                 self.resumeDictationAfterShortcutsIfReady()
             }
         }
@@ -651,6 +680,7 @@ final class DictationController: ObservableObject {
     }
 
     private func startNewParagraph() {
+        if finishQwenBeforeEditing({ $0.startDictation(afterSelectedParagraph: true) }) { return }
         guard !showingShortcuts, !runningStop, !documentFinishing else { return }
         if dictating {
             dictating = false
@@ -672,11 +702,15 @@ final class DictationController: ObservableObject {
         startDictation(afterSelectedParagraph: true)
     }
 
-    private func insertClipboard(separateParagraph: Bool) {
+    private func insertClipboard(separateParagraph: Bool, captured: String? = nil) {
         guard !runningStop else { return }
-        let clipboard = NSPasteboard.general.string(forType: .string) ?? ""
+        let clipboard = captured ?? NSPasteboard.general.string(forType: .string) ?? ""
         let normalized = joinParagraphWords(splitWords(clipboard))
         guard !normalized.isEmpty else { return }
+        if finishQwenBeforeEditing({ controller in
+            controller.insertClipboard(separateParagraph: separateParagraph, captured: clipboard)
+            controller.startDictation()
+        }) { return }
         let before = editSnapshot()
         let wasDictating = dictating
         let selectedInsertion = words.indices.contains(selectedWord) ? max(selectedWord, selectionEnd) + 1 : words.count
@@ -736,6 +770,7 @@ final class DictationController: ObservableObject {
     }
 
     private func startTranscriptSpellCheck() {
+        if finishQwenBeforeEditing({ $0.startTranscriptSpellCheck() }) { return }
         if spellChecking { return }
         let wasDictating = dictating
         if wasDictating {
