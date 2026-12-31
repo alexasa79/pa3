@@ -178,15 +178,32 @@ final class ModelDownloadManager: ObservableObject {
     @Published private(set) var verifying = false
     @Published private(set) var error: String?
     @Published private(set) var wasCancelled = false
-    let models: [SpeechModel]
+    @Published private(set) var models: [SpeechModel]
+    private let baseModels: [SpeechModel]
     let directory: URL
     private var work: Task<Void, Never>?
     var onPresent: (() -> Void)?
 
     init(models: [SpeechModel] = SpeechModel.all, directory: URL = SpeechRuntime.models) {
+        self.baseModels = models
         self.models = models
         self.directory = directory
         refresh()
+    }
+
+    func configureDictation(_ engine: DictationEngine) {
+        let next = baseModels + (engine == .qwen ? SpeechModel.qwenASR : [])
+        guard next.map(\.id) != models.map(\.id) else { return }
+        models = next
+        refresh()
+        error = nil
+        wasCancelled = false
+        if running {
+            totalBytes = completedBytes + models.filter { !installed.contains($0.id) }.reduce(0) { $0 + $1.bytes }
+            if let currentID, !models.contains(where: { $0.id == currentID }) { cancel() }
+        } else {
+            totalBytes = 0
+        }
     }
 
     var ready: Bool { models.allSatisfy { installed.contains($0.id) } }
@@ -244,7 +261,7 @@ final class ModelDownloadManager: ObservableObject {
         work = Task { [weak self] in
             guard let self else { return }
             do {
-                for model in missing {
+                while let model = models.first(where: { !installed.contains($0.id) }) {
                     try Task.checkCancellation()
                     currentID = model.id
                     currentBytes = 0
@@ -262,7 +279,8 @@ final class ModelDownloadManager: ObservableObject {
                     currentBytes = 0
                 }
             } catch {
-                if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                if self.ready { self.wasCancelled = false }
+                else if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                     wasCancelled = true
                 } else {
                     self.error = error.localizedDescription

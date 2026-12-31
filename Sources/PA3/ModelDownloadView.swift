@@ -8,6 +8,19 @@ struct ModelDownloadView: View {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    // Keep tokenizer and configuration files with their model in the UI.
+    private var groups: [[SpeechModel]] {
+        var rows: [[SpeechModel]] = []
+        for model in manager.models {
+            if rows.last?.first?.name == model.name {
+                rows[rows.count - 1].append(model)
+            } else {
+                rows.append([model])
+            }
+        }
+        return rows
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(alignment: .top, spacing: 16) {
@@ -27,23 +40,26 @@ struct ModelDownloadView: View {
             }
 
             VStack(spacing: 0) {
-                ForEach(Array(manager.models.enumerated()), id: \.element.id) { index, model in
+                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                    let model = group[0]
+                    let installed = group.allSatisfy { manager.installed.contains($0.id) }
+                    let active = group.contains { manager.currentID == $0.id }
                     HStack(spacing: 12) {
-                        Image(systemName: manager.installed.contains(model.id) ? "checkmark.circle.fill" :
-                                manager.currentID == model.id ? "arrow.down.circle.fill" : "circle.dashed")
+                        Image(systemName: installed ? "checkmark.circle.fill" :
+                                active ? "arrow.down.circle.fill" : "circle.dashed")
                             .font(.system(size: 20))
-                            .foregroundStyle(manager.installed.contains(model.id) ? Color.green :
-                                             manager.currentID == model.id ? Color(nsColor: PaperTheme.ink) : Color.secondary.opacity(0.5))
+                            .foregroundStyle(installed ? Color.green :
+                                             active ? Color(nsColor: PaperTheme.ink) : Color.secondary.opacity(0.5))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.name).font(.system(size: 13, weight: .medium))
-                            Text(model.detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                            Text(group.count == 1 ? model.detail : String(model.detail.prefix { $0 != "·" })).font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(manager.installed.contains(model.id) ? "Ready" : size(model.bytes))
+                        Text(installed ? "Ready" : size(group.reduce(0) { $0 + $1.bytes }))
                             .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                     }
-                    .padding(14)
-                    if index < manager.models.count - 1 { Divider().padding(.leading, 46) }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    if index < groups.count - 1 { Divider().padding(.leading, 46) }
                 }
             }
             .background(Color(nsColor: PaperTheme.cream), in: RoundedRectangle(cornerRadius: 12))

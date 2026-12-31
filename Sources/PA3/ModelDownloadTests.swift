@@ -141,6 +141,16 @@ func runModelDownloadTests() async -> Int32 {
         try require(manager.ensureModels() && !manager.running, "Installed models downloaded again")
         print("PASS automatic setup, byte progress, sequential models, and installed-model skip")
 
+        manager.configureDictation(.qwen)
+        let ids = DictationEngine.qwen.modelIDs
+        try require(!manager.ready && ids.count == 10 && ids.isSubset(of: Set(manager.models.map(\.id))),
+                    "Qwen requires both model directories and tokenizers")
+        try require(manager.ensure(DictationEngine.whisper.modelIDs) && !manager.running,
+                    "Missing Qwen blocks installed Whisper")
+        manager.configureDictation(.whisper)
+        try require(manager.ready && !manager.running && manager.models.count == models.count,
+                    "Returning to Whisper still requires Qwen downloads")
+
         // Upgrade an existing speech-only installation. OCR shares the queue and
         // progress, but must not gate features whose own models are already ready.
         let upgradeDirectory = directory.appendingPathComponent("upgrade")

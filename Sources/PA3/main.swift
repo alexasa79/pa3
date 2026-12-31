@@ -95,6 +95,17 @@ if CommandLine.arguments.contains("--narration-recovery-test") {
     testApp.run()
 }
 
+if CommandLine.arguments.contains("--setup-qwen-asr") {
+    Task { @MainActor in
+        let manager = ModelDownloadManager(models: SpeechModel.qwenASR)
+        manager.start()
+        while manager.running { try? await Task.sleep(for: .milliseconds(250)) }
+        print(manager.status)
+        exit(manager.ready ? 0 : 1)
+    }
+    dispatchMain()
+}
+
 if CommandLine.arguments.contains("--model-download-test") {
     let testApp = NSApplication.shared
     testApp.setActivationPolicy(.accessory)
