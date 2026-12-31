@@ -191,7 +191,12 @@ final class TranscriberService {
     private var workerChunks = 0
     private var skipWhisper = false
 
-    init() {
+    private(set) var engine: DictationEngine
+    private(set) var recognitionFailed = false
+    var onRecognitionFailure: (@Sendable () -> Void)?
+
+    init(engine: DictationEngine = .whisper) {
+        self.engine = engine
     }
 
     func warmUp() {
@@ -200,7 +205,7 @@ final class TranscriberService {
         }
     }
 
-    /// Audio duration limit in seconds. Applies from the next transcription round.
+    /// Minimum context before sentence trimming, in seconds. Applies from the next transcription round.
     func setContextSeconds(_ seconds: Int) {
         stateLock.lock()
         segmentationConfig.trimAfterSeconds = Double(SegmentationConfig.contextSecondsRange.clamped(seconds))
@@ -235,12 +240,14 @@ final class TranscriberService {
         startTranscribeUpdates(sendTo: { receiver($0.text) }, skipWhisper: skipWhisper)
     }
 
-    func startTranscribeUpdates(sendTo receiver: @escaping @Sendable (TranscriptionUpdate) -> Void, skipWhisper: Bool = false) {
+    func startTranscribeUpdates(engine: DictationEngine = .whisper, sendTo receiver: @escaping @Sendable (TranscriptionUpdate) -> Void, skipWhisper: Bool = false) {
         Logger.info("TranscriberService.startTranscribe")
         stopTranscribe()
 
         stateLock.lock()
         generation += 1
+        self.engine = engine
+        recognitionFailed = false
         let startGeneration = generation
         stableText = ""
         stableRunes = 0
@@ -263,10 +270,10 @@ final class TranscriberService {
             startCaptureAndWorker(receiver: receiver)
             return
         }
-        reportStatus("Starting Whisper...")
+        reportStatus("Starting \(engine.name)...")
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard self.ensureWhisperServerStarted(generation: startGeneration) else {
+            guard engine == .qwen || self.ensureWhisperServerStarted(generation: startGeneration) else {
                 Logger.warn("Whisper startup did not complete for generation \(startGeneration)")
                 return
             }
@@ -278,7 +285,7 @@ final class TranscriberService {
         }
     }
 
-    func stopTranscribe() {
+    func stopTranscribe(finish: Bool = false) {
         Logger.info("TranscriberService.stopTranscribe")
         stateLock.lock()
         isStopping = true
@@ -296,12 +303,18 @@ final class TranscriberService {
         taskLock.unlock()
 
         sampleQueue?.close()
-        workerThread?.cancel()
-        let deadline = Date().addingTimeInterval(0.5)
+        let drain = finish && engine == .qwen
+        if !drain { workerThread?.cancel() }
+        let deadline = Date().addingTimeInterval(drain ? 6 : 0.5)
         while workerThread?.isExecuting == true && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.01)
         }
         if workerThread?.isExecuting == true {
+            workerThread?.cancel()
+            if drain {
+                recognitionFailed = true
+                onRecognitionFailure?()
+            }
             Logger.warn("transcription worker still exiting; stopTranscribe continuing")
         }
         workerThread = nil
@@ -474,11 +487,35 @@ final class TranscriberService {
     }
 
     private func transcribeLoop(queue: SampleQueue, timestamp: String, sampleRate: Int, record: Bool = true, receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) {
+        let recorder = (skipWhisper || !record) ? nil : SessionRecorder(directory: recordingDirectory(), timestamp: timestamp, sampleRate: sampleRate)
+        defer { recorder?.close() }
+        let stream = engine == .qwen && !skipWhisper ? QwenStream() : nil
+        defer {
+            if stream != nil && !Thread.current.isCancelled {
+                _ = try? QwenWorker.shared.request("reset")
+            }
+        }
+        do {
+            if stream != nil {
+                guard sampleRate == Self.defaultSampleRate else { throw QwenWorker.Failure() }
+                try QwenWorker.shared.start()
+            }
+            try consumeAudio(queue: queue, sampleRate: sampleRate, recorder: recorder, stream: stream, receiver: receiver)
+        } catch {
+            queue.close()
+            guard !Thread.current.isCancelled else { return }
+            Logger.error("Qwen3-ASR failed: \(error)")
+            recognitionFailed = true
+            onRecognitionFailure?()
+        }
+        Logger.info("transcription worker exiting")
+    }
+
+    private func consumeAudio(queue: SampleQueue, sampleRate: Int, recorder: SessionRecorder?, stream: QwenStream?,
+                              receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) throws {
         var audio: [Float] = []
         audio.reserveCapacity(sampleRate * 40)
         var consumedSamples = 0
-        let recorder = (skipWhisper || !record) ? nil : SessionRecorder(directory: recordingDirectory(), timestamp: timestamp, sampleRate: sampleRate)
-        defer { recorder?.close() }
         var lastRequestStart = Date.distantPast
         var activity = SpeechActivityGate()
         var lastSpeechEnd = 0
@@ -521,8 +558,17 @@ final class TranscriberService {
                 if ended { break }
                 continue
             }
-            if !ended, Date().timeIntervalSince(lastRequestStart) < segmentation.minRequestInterval { continue }
-            let window = recognitionWindow(samples: audio, sampleRate: sampleRate, config: segmentation)
+            if !ended, Date().timeIntervalSince(lastRequestStart) < (stream == nil ? segmentation.minRequestInterval : 0.5) { continue }
+            let window: RecognitionWindow
+            if let stream, stream.hasPrefix(at: consumedSamples) {
+                // The incremental gate already inspected these frames. Scan for
+                // the leading onset again only when starting a fresh window.
+                let end = lastSpeechEnd - consumedSamples
+                window = RecognitionWindow(samples: Array(audio.prefix(end + sampleRate / 5)), speechEnd: end,
+                                           speechStart: 0, threshold: segmentation.minThreshold, inspectedSamples: audio.count)
+            } else {
+                window = recognitionWindow(samples: audio, sampleRate: sampleRate, config: segmentation)
+            }
             if window.samples.isEmpty {
                 let count = max(0, window.inspectedSamples - sampleRate / 5)
                 if count == 0 { if ended { break }; continue }
@@ -551,8 +597,8 @@ final class TranscriberService {
             attemptedNeedsCut = needsCut
             lastRequestStart = Date()
             Logger.info("recognition sourceStart=\(Double(consumedSamples) / Double(sampleRate)) speechEnd=\(Double(consumedSamples + window.speechEnd) / Double(sampleRate)) capturedEnd=\(Double(consumedSamples + audio.count) / Double(sampleRate))")
-            let result = transcribeSlice(samples: window.samples, offsetSamples: consumedSamples, sampleRate: sampleRate,
-                                         needsCut: needsCut, receiver: receiver)
+            let result = try transcribeSlice(samples: window.samples, offsetSamples: consumedSamples, sampleRate: sampleRate,
+                                         needsCut: needsCut, stream: stream, final: ended, receiver: receiver)
             if result.recognized {
                 recognizedThrough = result.trim > 0 ? consumedSamples + result.trim : max(recognizedThrough, consumedSamples + window.samples.count)
             } else {
@@ -565,7 +611,6 @@ final class TranscriberService {
             }
             if ended, result.trim == 0 { break }
         }
-        Logger.info("transcription worker exiting")
     }
 
     private func noteTapCallback(frames: Int) {
@@ -604,13 +649,13 @@ final class TranscriberService {
         return (tapCallbacks, queuedChunks, workerChunks)
     }
 
-    /// Sends the buffer to Whisper and commits whatever can be cut.
+    /// Publish the live result before checking any candidate sentence boundary.
     /// Returns how many samples to drop from the front and the speech threshold measured on this buffer.
-    private func transcribeSlice(samples: [Float], offsetSamples: Int, sampleRate: Int, needsCut: Bool, receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) -> (trim: Int, threshold: Float, recognized: Bool) {
+    private func transcribeSlice(samples: [Float], offsetSamples: Int, sampleRate: Int, needsCut: Bool, stream: QwenStream? = nil, final: Bool = false, receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) throws -> (trim: Int, threshold: Float, recognized: Bool) {
         let segmentation = self.segmentation
         let energies = frameEnergies(samples: samples, sampleRate: sampleRate, frameSeconds: segmentation.frameSeconds)
         let threshold = speechThreshold(energies: energies, config: segmentation)
-        guard transcriptionRequestForTesting != nil || ensureWhisperServerStarted() else {
+        guard stream != nil || transcriptionRequestForTesting != nil || ensureWhisperServerStarted() else {
             return (0, threshold, false)
         }
         if !energies.contains(where: { $0 >= threshold }) {
@@ -621,10 +666,11 @@ final class TranscriberService {
         let paddingSamples = max(0, Int(round(Double(sampleRate) * silencePadding)))
         let padded = [Float](repeating: 0, count: paddingSamples) + samples
 
-        guard let transcription = recognize(samples: padded, sampleRate: sampleRate, reportDuration: true) else {
+        guard let transcription = try recognize(samples: padded, sampleRate: sampleRate, stream: stream,
+                                                 liveOffset: offsetSamples, final: final), !Thread.current.isCancelled else {
             return (0, threshold, false)
         }
-        var tokens = timedTokens(transcription, offset: silencePadding)
+        var tokens = transcription.tokens
         stateLock.lock()
         let opening = continuationAnchor.flatMap { $0.offset == offsetSamples ? $0.word : nil }
         stateLock.unlock()
@@ -646,21 +692,32 @@ final class TranscriberService {
         }
         let rejected = rejectedBoundaryHeads
         stateLock.unlock()
-        Logger.info("Received Whisper transcription duration=\(String(format: "%.2f", duration)) text=\(String(reflecting: buildText(tokens.map(\.text))))")
+        Logger.info("Received \(engine.name) transcription duration=\(String(format: "%.2f", duration)) text=\(String(reflecting: buildText(tokens.map(\.text))))")
         reportStatus("Dictation active")
         DispatchQueue.main.async {
             receiver(TranscriptionUpdate(text: preview.text, language: transcription.language))
         }
 
         var cut: SegmentCut?
-        if needsCut, duration >= segmentation.trimAfterSeconds {
+        if needsCut, duration >= segmentation.trimAfterSeconds, stream == nil || !final {
+            if let stream {
+                guard !quiet.isEmpty, !trustedSentenceEnds(tokens).isEmpty,
+                      let aligned = try stream.align(tokens, duration: duration, padding: silencePadding)
+                else { return (0, threshold, true) }
+                tokens = aligned
+            }
             let proposals = sentenceCuts(tokens: tokens, quiet: quiet, minimumCut: 0.5, duration: duration - 1, config: segmentation)
             func key(_ candidate: SegmentCut) -> String {
                 normalizedWords(candidate.committed.joined(separator: " ")).joined(separator: " ")
             }
             // At most one candidate and two verification requests per round.
             // A rejected, unchanged head waits for new wording or a later sentence.
-            if let candidate = proposals.first(where: { !rejected.contains(key($0)) }) {
+            // Prefer a recent complete sentence for Qwen so that the fresh
+            // stream has less audio to replay after a verified trim.
+            let candidate = stream == nil
+                ? proposals.first { !rejected.contains(key($0)) }
+                : proposals.last { $0.pending.count >= 3 && QwenStream.safeEnd($0.committed) && !rejected.contains(key($0)) }
+            if let candidate {
                 let cutSamples = Int(round(candidate.time * Double(sampleRate)))
                 let margin = sampleRate / 20
                 if cutSamples >= margin, cutSamples + margin < samples.count,
@@ -670,12 +727,13 @@ final class TranscriberService {
                     if containsSpeech(samples: retainedSamples, sampleRate: sampleRate, config: segmentation) {
                         let retained = [Float](repeating: 0, count: paddingSamples) + retainedSamples
                         var disagreement: String?
-                        if let checked = recognize(samples: retained, sampleRate: sampleRate) {
+                        if let checked = try recognize(samples: retained, sampleRate: sampleRate, stream: stream) {
                             if let confirmed = confirmRetainedCut(candidate, tokens: tokens,
-                                retainedWords: timedTokens(checked, offset: silencePadding).map(\.text), headIsQuiet: false) {
+                                retainedWords: checked.tokens.map(\.text), headIsQuiet: false),
+                               stream == nil || QwenStream.safeEnd(confirmed.committed) {
                                 let head = [Float](repeating: 0, count: paddingSamples) + samples.prefix(cutSamples)
-                                if let checkedHead = recognize(samples: head, sampleRate: sampleRate) {
-                                    cut = confirmCommittedCut(confirmed, headWords: timedTokens(checkedHead, offset: silencePadding).map(\.text))
+                                if let checkedHead = try recognize(samples: head, sampleRate: sampleRate, stream: stream) {
+                                    cut = confirmCommittedCut(confirmed, headWords: checkedHead.tokens.map(\.text))
                                     if cut == nil { disagreement = "head" }
                                 }
                             } else {
@@ -695,7 +753,7 @@ final class TranscriberService {
                 }
             }
         }
-        guard let cut else { return (0, threshold, true) }
+        guard let cut, !Thread.current.isCancelled else { return (0, threshold, true) }
 
         stateLock.lock()
         stableText = appendText(stableText, buildText(cut.committed))
@@ -726,26 +784,45 @@ final class TranscriberService {
     func debugTranscribeSlice(samples: [Float], needsCut: Bool,
                               receiver: @escaping @Sendable (TranscriptionUpdate) -> Void) -> (trim: Int, recognized: Bool) {
         precondition(transcriptionRequestForTesting != nil)
-        let result = transcribeSlice(samples: samples, offsetSamples: 0,
+        let result = try! transcribeSlice(samples: samples, offsetSamples: 0,
                                      sampleRate: Self.defaultSampleRate, needsCut: needsCut, receiver: receiver)
         return (result.trim, result.recognized)
     }
 
-    private func recognize(samples: [Float], sampleRate: Int, reportDuration: Bool = false) -> WhisperTranscription? {
+    private func recognize(samples: [Float], sampleRate: Int, stream: QwenStream?,
+                           liveOffset: Int? = nil, final: Bool = false) throws -> (tokens: [TimedToken], language: String?)? {
         // Even a complete short word gets at least one second of acoustic context.
         let padded = samples + [Float](repeating: 0, count: max(0, sampleRate - samples.count))
         let duration = Double(padded.count) / Double(sampleRate)
         recognitionHandler?(duration)
         // Boundary verification decodes short excerpts of the same audio. Those
         // requests must not replace the duration of the main transcription window.
-        if reportDuration {
+        if liveOffset != nil {
             statusLock.lock()
             let durationHandler = recordingDurationHandler
             statusLock.unlock()
             durationHandler?(duration)
         }
         Logger.info("recognition duration=\(String(format: "%.3f", duration))")
-        return requestTranscription(wav: WAVEncoder.encode(samples: padded, sampleRate: sampleRate))
+        if let stream {
+            let glossary = stateLock.withLock { whisperPrompt }
+            let reply: QwenWorker.Reply
+            if let liveOffset {
+                // Only append real frames to an open stream. Trailing padding
+                // would occupy the place of the next spoken samples.
+                let next = stream.next(final ? padded : samples, offset: liveOffset, prompt: glossary)
+                Logger.info("Qwen feed samples=\(next.pcm.count) reset=\(next.reset) final=\(final)")
+                reply = try QwenWorker.shared.request("feed", samples: next.pcm, context: glossary, reset: next.reset, final: final)
+            } else {
+                reply = try QwenWorker.shared.request("check", samples: padded[...], context: glossary)
+            }
+            guard let text = reply.text else { throw QwenWorker.Failure() }
+            // Word times are needed only after a sentence becomes eligible for trimming.
+            let tokens = text.split(whereSeparator: \.isWhitespace).map { TimedToken(text: String($0), start: 0, end: 0) }
+            return (tokens, reply.language)
+        }
+        guard let result = requestTranscription(wav: WAVEncoder.encode(samples: padded, sampleRate: sampleRate)) else { return nil }
+        return (timedTokens(result, offset: silencePadding), result.language)
     }
 
     private func requestTranscription(wav: Data) -> WhisperTranscription? {
@@ -846,6 +923,7 @@ final class TranscriberService {
         rejectedBoundaryHeads.removeAll()
         isStopping = false
         skipWhisper = false
+        recognitionFailed = false
         stateLock.unlock()
         self.sampleRate = sampleRate
 
@@ -866,7 +944,7 @@ final class TranscriberService {
         var sent = 0
         while index < samples.count {
             let end = min(samples.count, index + framesPerChunk)
-            _ = queue.send(Array(samples[index..<end]), timeout: 60)
+            guard queue.send(Array(samples[index..<end]), timeout: 60) else { break }
             index = end
             sent += 1
             let due = started.addingTimeInterval(Double(sent) * chunkInterval)

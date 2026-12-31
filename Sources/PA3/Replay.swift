@@ -3,7 +3,7 @@ import Foundation
 
 /// Offline replay: pushes a recording through the live transcription worker and checks the result.
 ///
-///   pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt]
+///   pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen]
 ///   pa3 --replay-test [dir]        replays every dir/*.wav that has a matching .txt reference
 enum Replay {
     struct Outcome {
@@ -29,6 +29,10 @@ enum Replay {
         Logger.setup(path: log)
         print("replay log: \(log.path)")
         defer { Logger.close() }
+        guard let engine = DictationEngine(rawValue: value(after: "--engine", in: arguments) ?? "whisper") else {
+            print("Use --engine whisper or --engine qwen")
+            return 2
+        }
         let speed = value(after: "--speed", in: arguments).flatMap(Double.init) ?? 4
         let maxWER = value(after: "--max-wer", in: arguments).flatMap(Double.init) ?? 0.1
         if arguments.contains("--keep") {
@@ -47,10 +51,10 @@ enum Replay {
         if arguments.contains("--replay-test") {
             let dir = value(after: "--replay-test", in: arguments).map { URL(fileURLWithPath: $0) }
                 ?? URL(fileURLWithPath: "Tests/fixtures")
-            return runDirectory(dir, speed: speed, maxWER: maxWER)
+            return runDirectory(dir, speed: speed, maxWER: maxWER, engine: engine)
         }
         guard let path = value(after: "--replay", in: arguments) else {
-            print("usage: pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt]")
+            print("usage: pa3 --replay file.wav [--reference file.txt] [--speed 4] [--max-wer 0.1] [--context-seconds 28] [--vocabulary file.txt] [--engine whisper|qwen]")
             return 2
         }
         let wav = URL(fileURLWithPath: path)
@@ -61,7 +65,7 @@ enum Replay {
             let sibling = wav.deletingPathExtension().appendingPathExtension("txt")
             reference = try? String(contentsOf: sibling, encoding: .utf8)
         }
-        let transcriber = TranscriberService()
+        let transcriber = TranscriberService(engine: engine)
         if let path = value(after: "--vocabulary", in: arguments) {
             guard FileManager.default.isReadableFile(atPath: path) else {
                 print("could not read vocabulary: \(path)")
@@ -77,7 +81,7 @@ enum Replay {
         return passes(outcome, maxWER: maxWER) ? 0 : 1
     }
 
-    private static func runDirectory(_ dir: URL, speed: Double, maxWER: Double) -> Int32 {
+    private static func runDirectory(_ dir: URL, speed: Double, maxWER: Double, engine: DictationEngine) -> Int32 {
         let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension.lowercased() == "wav" }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
@@ -85,7 +89,7 @@ enum Replay {
             print("no fixtures in \(dir.path); run `make fixtures` first")
             return 2
         }
-        let transcriber = TranscriberService()
+        let transcriber = TranscriberService(engine: engine)
         defer { transcriber.close() }
         var failed = 0
         for wav in files {
@@ -138,6 +142,7 @@ enum Replay {
         }
         transcriber.cutHandler = nil
         transcriber.recognitionHandler = nil
+        guard !transcriber.recognitionFailed else { print("Recognition failed. Check the replay log."); return nil }
         let elapsed = Date().timeIntervalSince(started)
         let final = transcriber.currentText()
         let text = joinText(final.stable, final.pending).text
@@ -171,7 +176,7 @@ enum Replay {
         let duration = Double(audio.samples.count) / Double(audio.sampleRate)
         var activity = SpeechActivityGate()
         activity.append(audio.samples, sampleRate: audio.sampleRate, threshold: config.minThreshold)
-        if duration <= 30, activity.speechEnd != nil, reference == nil {
+        if transcriber.engine == .whisper, duration <= 30, activity.speechEnd != nil, reference == nil {
             let oneShot = transcriber.debugTranscribeWAV(WAVEncoder.encode(samples: audio.samples, sampleRate: audio.sampleRate))
             let diff = wordDiff(reference: normalizedWords(oneShot), hypothesis: hypothesis)
             outcome.oneShotWER = diff.rate

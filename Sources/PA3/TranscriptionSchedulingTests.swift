@@ -71,6 +71,21 @@ func runTranscriptionSchedulingTests() -> [String] {
         return Float(sin(t * 2 * Double.pi * 220)) * 0.3
     }
     var failures: [String] = []
+    let stream = QwenStream()
+    let first = stream.next(samples, offset: 0, prompt: "PA3.")
+    let long = samples + samples + samples
+    let continuation = stream.next(long, offset: 0, prompt: "PA3.")
+    if !first.reset || continuation.reset || continuation.pcm.count != long.count - samples.count {
+        failures.append("Qwen resent provisional audio or restarted across a long unfinished sentence")
+    }
+    let edit = stream.next(long, offset: 0, prompt: "PA3, Qwen.")
+    let cut = stream.next(samples, offset: rate * 56, prompt: "PA3, Qwen.")
+    if !edit.reset || edit.pcm.count != long.count || !cut.reset || cut.pcm.count != samples.count {
+        failures.append("Qwen must re-seed only the retained window on a glossary change or verified trim")
+    }
+    if QwenStream.safeEnd(["The", "first", "option", "is."]) || !QwenStream.safeEnd(["All", "done."]) {
+        failures.append("Qwen must defer incomplete phrases during a thinking pause")
+    }
     for (needsCut, useDictionary) in [(false, false), (true, false), (false, true)] {
         let scenario = Scenario()
         let transcriber = TranscriberService()
