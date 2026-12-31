@@ -34,6 +34,7 @@ decoder-test: native-stream-test
 test: pa3-test extension-test
 
 pa3-test: decoder-test
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Resources/Dictation -p 'test_*.py'
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Resources/Narration -p 'test_*.py'
 	swift build
 	.build/debug/pa3 --whisper-text-test
@@ -129,7 +130,14 @@ codesign-identity:
 		security add-trusted-cert -d -r trustRoot -p codeSign -k "$(KEYCHAIN)" "$$tmpdir/cert.pem"; \
 	fi
 
-app: build icons speech-tools-check codesign-identity
+.PHONY: python-check qwen-setup
+python-check:
+	@sh Tools/check-qwen-python.sh
+
+qwen-setup: python-check
+	sh Tools/setup-qwen-asr.sh
+
+app: qwen-setup build icons speech-tools-check codesign-identity
 	rm -rf "$(APP)"
 	mkdir -p "$(MACOS)" "$(RESOURCES)"
 	cp "$(PRODUCT)" "$(MACOS)/pa3"
@@ -139,6 +147,7 @@ app: build icons speech-tools-check codesign-identity
 	cp Resources/MenuBarIcon.png "$(RESOURCES)/MenuBarIcon.png"
 	cp "$(ASSETS)/DictationPortrait.png" "$(RESOURCES)/DictationPortrait.png"
 	mkdir -p "$(RESOURCES)/narration"
+	cp Resources/Dictation/qwen_asr.py "$(RESOURCES)/"
 	cp Resources/Narration/timing.py "$(RESOURCES)/narration/"
 	cp -R Resources/Voices "$(RESOURCES)/tts-voices"
 	codesign --force --deep --sign "$(SIGN_IDENTITY)" "$(APP)"
